@@ -9,7 +9,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PRINTBRIDGE_DATA=/data \
     PRINTBRIDGE_SLICER=/usr/bin/prusa-slicer
 
-RUN apt-get update \
+# CI passes the current month here, which re-runs this step instead of using its cached layer.
+ARG APT_REFRESH=""
+RUN echo "Debian packages: ${APT_REFRESH:-current}" \
+ && apt-get update \
  && apt-get install -y --no-install-recommends prusa-slicer python3 ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
