@@ -59,7 +59,7 @@ Each release is published with matching image tags, and `latest` follows `main`:
 | --- | --- |
 | `latest` | every push to `main` |
 | `0.4` | the newest 0.4.x release |
-| `0.4.0` | exactly that release |
+| `0.4.1` | exactly that release |
 
 To stay on a release line instead of following `main`, set the image in
 `docker-compose.yml` to `ghcr.io/doodersrage/printbridge:0.4`. The running
