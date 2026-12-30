@@ -412,6 +412,12 @@ def test_planned_pause_and_queue(page, app_url, models):
     job_named(app_url, "pausable", "printed", 30)
 
 
+def test_job_list_problem_is_shown(page, app_url):
+    # An empty card would look as if the jobs were lost.
+    page.route("**/api/jobs", lambda r: r.fulfill(json=[{"id": "x", "name": "x", "state": "ready", "size": 5}]))
+    expect(page.locator("#jobs-empty")).to_contain_text("Your jobs are safe", timeout=10000)
+
+
 def test_find_jobs_menu_and_messages(page, app_url, models):
     pg = page
     for name in ("widget", "widget_1", "widget_2", "other-a", "other-b"):
