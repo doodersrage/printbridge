@@ -117,7 +117,7 @@ PrintBridge reads what it was set up for and warns you on the job when:
 - it stores a **scale factor**, for example *scales the model to 80%*. Click **Use original size** to print at the model's real size.
 - it uses inches or other non-millimetre units. These are converted automatically.
 
-Every job shows its printed size (📐 W × D × H mm). To change it, open
+Every job shows its printed size (W × D × H mm). To change it, open
 **3D view → Model** and type the width, depth or height you want. The other
 two follow proportionally. Then click **Resize & re-slice**.
 
@@ -206,6 +206,10 @@ less.
   the loaded spool has too little left or is a different material from the
   job. The remaining amount also goes into finish notifications and to Home
   Assistant.
+- **Job list**: each job shows its time, filament and size, with the rest under
+  **Details**. **⋯** has the G-code download, re-slice, upload without printing
+  and delete. With five or more jobs you can search and filter, and older
+  versions of a model (`case` and `case_1`) are tucked under the newest one.
 - **Print queue**: click **Queue** on the jobs you want to print next. When a
   print is done and the bed is empty, click **Bed is clear — print next**.
   Nothing in the queue ever starts by itself.

@@ -328,3 +328,28 @@ async def test_update_check(tag, newer):
 
 async def test_version_endpoint(client):
     assert (await client.get("/api/version")).json()["latest"] is None
+
+
+# ---- job messages and the print dialog ------------------------------------
+
+
+async def test_error_is_dated_and_can_be_dismissed(client, sample_gcode):
+    jid = (await client.post("/api/jobs", files={"file": ("p.gcode", sample_gcode.read_bytes())})).json()["id"]
+    jobs = client.main.state.jobs
+    jobs.update(jobs.get(jid), error="Send failed: no route to host")
+    assert (await client.get(f"/api/jobs/{jid}")).json()["error_at"] == pytest.approx(time.time(), abs=5)
+    assert (await client.delete(f"/api/jobs/{jid}/error")).status_code == 204
+    job = (await client.get(f"/api/jobs/{jid}")).json()
+    assert job["error"] is None and job["error_at"] is None and job["state"] == "ready"
+    jobs.update(jobs.get(jid), state="failed", error="the reason it failed")
+    assert (await client.delete(f"/api/jobs/{jid}/error")).status_code == 409
+
+
+async def test_print_check(client, sample_gcode):
+    from printbridge import spools
+
+    jid = (await client.post("/api/jobs", files={"file": ("p.gcode", sample_gcode.read_bytes())})).json()["id"]
+    assert (await client.get(f"/api/jobs/{jid}/print-check")).json() == {"problems": [], "spool": None}
+    spools.upsert(spools.Spool(name="Black", remaining_g=2), make_loaded=True)
+    r = (await client.get(f"/api/jobs/{jid}/print-check")).json()
+    assert r["spool"] == {"name": "Black", "remaining_g": 2} and "2 g left" in r["problems"][0]

@@ -45,7 +45,7 @@ async function loadHistory() {
       b.addEventListener("click", async () => {
         try {
           if (await startPrint(job)) hdlg.close();
-        } catch (e) { alert(e.message); }
+        } catch (e) { toast(e.message); }
       });
       act.append(b);
     }
@@ -138,7 +138,7 @@ async function loadProfileList(select) {
 }
 
 async function openProfile(kind, name) {
-  if (profileDirty && !confirm("Discard unsaved changes?")) return;
+  if (profileDirty && !await ask({ title: "Discard unsaved changes?", ok: "Discard", danger: true })) return;
   const p = await api(`/api/profile-files/${kind}/${name}`);
   currentProfile = p;
   profileDirty = false;
@@ -162,8 +162,8 @@ $("#open-profiles").addEventListener("click", async () => {
   await loadProfileList();
   pdlg.showModal();
 });
-$("#profiles-close").addEventListener("click", () => {
-  if (profileDirty && !confirm("Discard unsaved changes?")) return;
+$("#profiles-close").addEventListener("click", async () => {
+  if (profileDirty && !await ask({ title: "Discard unsaved changes?", ok: "Discard", danger: true })) return;
   profileDirty = false;
   pdlg.close();
 });
@@ -189,7 +189,7 @@ $("#profile-save").addEventListener("click", async () => {
 $("#profile-reset").addEventListener("click", async () => {
   if (!currentProfile) return;
   const { kind, name, builtin } = currentProfile;
-  if (!confirm(builtin ? "Discard your changes and restore the built-in profile?" : `Delete the ${name} profile?`)) return;
+  if (!await ask({ title: builtin ? "Restore the built-in profile?" : `Delete the ${name} profile?`, message: builtin ? "Your changes to it are discarded." : "", ok: builtin ? "Restore" : "Delete", danger: true })) return;
   await api(`/api/profile-files/${kind}/${name}`, { method: "DELETE" });
   profileDirty = false;
   await loadProfileList(builtin ? { kind, name } : null);
@@ -205,7 +205,7 @@ $("#profile-reset").addEventListener("click", async () => {
 });
 
 async function newProfile(kind) {
-  const name = prompt(`Name for the new ${kind} profile (lowercase letters, digits, - and _):`, "");
+  const name = await ask({ title: `New ${kind} profile`, message: "Name, using lowercase letters, digits, - and _:", ok: "Create", input: "" });
   if (!name) return;
   const base = currentProfile?.kind === kind ? currentProfile.text
     : (await api(`/api/profile-files/${kind}/${kind === "quality" ? "standard" : "pla"}`)).text;
@@ -215,7 +215,7 @@ async function newProfile(kind) {
     await loadProfileList({ kind, name });
     await openProfile(kind, name);
     loadProfiles();
-  } catch (e) { alert(e.message); }
+  } catch (e) { toast(e.message); }
 }
 $("#profile-new-quality").addEventListener("click", () => newProfile("quality"));
 $("#profile-new-material").addEventListener("click", () => newProfile("material"));
