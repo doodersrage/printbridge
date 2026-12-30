@@ -132,6 +132,17 @@ async def test_print_blocked_while_printer_busy(client, monkeypatch, fake_host, 
     assert (await client.post(f"/api/jobs/{job['id']}/send", json={"start": True, "force": True})).status_code == 200
 
 
+async def test_upload_refused_over_the_file_being_printed(client, monkeypatch, fake_host, sample_gcode):
+    job = (await client.post("/api/jobs", files={"file": ("p.gcode", sample_gcode.read_bytes())})).json()
+    set_printer(client, monkeypatch, "Paused", file="/media/P.gcode")
+    for body in ({"start": False}, {"start": True, "force": True}):
+        r = await client.post(f"/api/jobs/{job['id']}/send", json=body)
+        assert r.status_code == 409 and "being printed" in r.json()["detail"]
+    assert fake_host.sent == []
+    set_printer(client, monkeypatch, "Operational")
+    assert (await client.post(f"/api/jobs/{job['id']}/send", json={"start": False})).status_code == 200
+
+
 async def test_print_blocked_when_printer_offline(client, monkeypatch, fake_host, sample_gcode):
     job = (await client.post("/api/jobs", files={"file": ("p.gcode", sample_gcode.read_bytes())})).json()
     set_printer(client, monkeypatch, "Offline", online=False)

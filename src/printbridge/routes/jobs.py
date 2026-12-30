@@ -204,8 +204,13 @@ async def send_job(job_id: str, req: SendRequest) -> Job:
     if job.state not in ("ready", "sent", "printed", "stopped"):
         raise HTTPException(409, f"Job is {job.state}; only sliced jobs can be sent")
     host()  # validate printer config before going async
+    st = await state.monitor.current(max_age=2)
+    # Uploading replaces a file of the same name, which would pull it out from
+    # under the running print. Case is ignored, as FAT-formatted cards do.
+    if st.state in ACTIVE and st.file and Path(st.file).name.casefold() == job.gcode_name.casefold():
+        raise HTTPException(409, f"{Path(st.file).name} is being printed right now, and uploading this job would "
+                                 "overwrite it. Wait for the print to finish.")
     if req.start:
-        st = await state.monitor.current(max_age=2)
         if not st.online:
             raise HTTPException(409, f"Printer is {st.state.lower()}: {st.message or 'not reachable'}")
         if st.state in ACTIVE and not req.force:

@@ -4,6 +4,16 @@ All notable changes to PrintBridge are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); while the version is 0.x, minor
 releases may include breaking changes.
 
+## [Unreleased]
+
+### Fixed
+- A print that ends while the printer is unreachable or PrintBridge is restarting is now recorded: the job is closed, and history, spool and notifications are updated. Previously the job stayed on "printing" and could only be deleted.
+- Uploading a job is refused while the printer is printing a file of the same name, which the upload would have overwritten.
+- A damaged job record no longer stops PrintBridge from starting, and job records are written in one step so an interrupted save can't damage them.
+
+### Security
+- Updated all Python dependencies, including `certifi` and `opentelemetry-api` versions with known vulnerabilities.
+
 ## [0.3.0] - 2026-10-14
 
 ### Added

@@ -6,8 +6,9 @@ import zipfile
 import httpx
 import pytest
 
-from printbridge import notify, toolpaths
+from printbridge import config, history, notify, spools, toolpaths
 from printbridge.config import NotifyConfig, Settings
+from printbridge.gcode import GcodeStats
 from printbridge.jobs import JobStore
 from printbridge.monitor import Monitor
 from printbridge.printers import PrinterStatus
@@ -18,7 +19,8 @@ from printbridge.threemf import extract_plate, filter_build, read_plates
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     return JobStore(tmp_path / "jobs")
 
 
@@ -88,6 +90,88 @@ async def test_monitor_ignores_offline_blips_and_reports_errors(store, monkeypat
         PrinterStatus(online=True, state="Printing", file="cube.gcode", message="Printer reported error 3"),
     ])
     assert [e for e, _ in events] == ["error"]
+
+
+async def test_monitor_records_finish_missed_while_offline(store, monkeypatch):
+    job = sent_job(store)
+    m = Monitor(lambda: Settings(), store)
+    events = await drive(m, monkeypatch, [
+        PrinterStatus(online=True, state="Operational"),
+        PrinterStatus(online=True, state="Printing", file="cube.gcode", progress=80, elapsed=600),
+        PrinterStatus(online=False, state="Offline"),
+        PrinterStatus(online=True, state="Complete", progress=100),
+        PrinterStatus(online=True, state="Complete", progress=100),
+    ])
+    assert [e for e, _ in events] == ["started", "finished"]
+    assert store.get(job.id).state == "printed" and len(history.load()) == 1
+
+
+async def test_monitor_records_finish_missed_during_restart(store, monkeypatch):
+    job = store.update(sent_job(store), state="printing", stats=GcodeStats(filament_g=100))
+    spools.save([spools.Spool(name="Black", loaded=True)])
+    restarted = JobStore(store.root)
+    m = Monitor(lambda: Settings(), restarted)
+    done = PrinterStatus(online=True, state="Complete", progress=100)
+    events = await drive(m, monkeypatch, [PrinterStatus(online=False, state="Offline"), done, done])
+    assert events == [("finished", "cube finished")]
+    assert restarted.get(job.id).state == "printed"
+    [rec] = history.load()
+    assert rec.result == "printed" and rec.duration is None  # when it ended is unknown
+    assert spools.loaded().remaining_g == 900
+
+
+async def test_monitor_missed_end_with_unknown_result(store, monkeypatch):
+    job = store.update(sent_job(store), state="printing")
+    upload = sent_job(store)  # same file name, uploaded later but not printed
+    store.update(upload, started_print=False)
+    m = Monitor(lambda: Settings(), store)
+    [(event, message)] = await drive(m, monkeypatch, [PrinterStatus(online=True, state="Operational", progress=0)])
+    assert event == "stopped" and "not running" in message
+    assert store.get(job.id).state == "stopped" and store.get(upload.id).state == "sent"
+
+
+async def test_monitor_restart_mid_print_keeps_following(store, monkeypatch):
+    job = store.update(sent_job(store), state="printing")
+    m = Monitor(lambda: Settings(), store)
+    events = await drive(m, monkeypatch, [PrinterStatus(online=True, state="Printing", file="cube.gcode", progress=50)])
+    assert events == [] and store.get(job.id).state == "printing" and history.load() == []
+    events = await drive(m, monkeypatch, [PrinterStatus(online=True, state="Complete", progress=100)])
+    assert [e for e, _ in events] == ["finished"] and store.get(job.id).state == "printed"
+
+
+async def test_monitor_restart_releases_older_unfinished_jobs(store, monkeypatch):
+    old = store.update(sent_job(store, "old"), state="printing", sent_at=time.time() - 86400)
+    last = store.update(sent_job(store, "last"), state="printed")
+    m = Monitor(lambda: Settings(), store)
+    # "Complete" describes the newer print, so nothing is recorded for the old one.
+    events = await drive(m, monkeypatch, [PrinterStatus(online=True, state="Complete", progress=100)])
+    assert events == [] and history.load() == []
+    assert store.get(old.id).state == "stopped" and store.get(last.id).state == "printed"
+
+
+async def test_monitor_ends_print_when_the_next_one_already_runs(store, monkeypatch):
+    a, b = sent_job(store, "a"), sent_job(store, "b")
+    m = Monitor(lambda: Settings(), store)
+    events = await drive(m, monkeypatch, [
+        PrinterStatus(online=True, state="Operational"),
+        PrinterStatus(online=True, state="Printing", file="a.gcode", progress=99.5),
+        PrinterStatus(online=False, state="Offline"),
+        PrinterStatus(online=True, state="Printing", file="b.gcode", progress=1),
+    ])
+    assert [e for e, _ in events] == ["started", "finished", "started"]
+    assert store.get(a.id).state == "printed" and store.get(b.id).state == "printing"
+
+
+# ---- job records ----------------------------------------------------------
+
+
+def test_damaged_job_record_is_skipped(store):
+    good, bad = store.create("good.stl", None), store.create("bad.stl", None)
+    (store.dir(bad) / "job.json").write_text("")
+    reloaded = JobStore(store.root)
+    assert reloaded.get(good.id) and reloaded.get(bad.id) is None
+    assert (store.dir(bad) / "job.json").exists()  # left in place for recovery
+    assert not list(store.root.glob("*/*.tmp"))
 
 
 # ---- notifications --------------------------------------------------------

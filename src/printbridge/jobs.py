@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import re
 import shutil
 import time
@@ -15,6 +17,8 @@ from .calibration import CalibrationSpec
 from .gcode import GcodeStats
 from .slicer import SliceOptions
 from .threemf import Plate, SourceInfo
+
+log = logging.getLogger("printbridge.jobs")
 
 JobState = Literal["queued", "slicing", "ready", "failed", "sending", "sent", "printing", "printed", "stopped"]
 # States in which the job's files are not being worked on and it may be deleted or re-sliced.
@@ -56,7 +60,12 @@ class JobStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self._jobs: dict[str, Job] = {}
         for meta in root.glob("*/job.json"):
-            job = Job.model_validate_json(meta.read_text())
+            try:
+                job = Job.model_validate_json(meta.read_text())
+            except (OSError, ValueError) as e:
+                # One damaged record must not keep the app from starting. Its files are left in place.
+                log.error("Skipping unreadable job %s: %s", meta, e)
+                continue
             if job.state in ("queued", "slicing", "sending"):
                 job.state, job.error = "failed", "Interrupted by a server restart"
             self._jobs[job.id] = job
@@ -113,7 +122,14 @@ class JobStore:
         return job
 
     def save(self, job: Job) -> None:
-        (self.dir(job) / "job.json").write_text(job.model_dump_json(indent=2))
+        # Replace the file in one step, so an interrupted write can't leave half a record.
+        path = self.dir(job) / "job.json"
+        tmp = path.with_suffix(".tmp")
+        with tmp.open("w") as fh:
+            fh.write(job.model_dump_json(indent=2))
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(path)
 
     def update(self, job: Job, **changes) -> Job:
         for k, v in changes.items():
