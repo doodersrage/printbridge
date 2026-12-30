@@ -32,7 +32,24 @@ def _estimated(rec: history.PrintRecord, jobs: JobStore) -> float | None:
     return None
 
 
+_cache: tuple[tuple, TimeFactor] | None = None
+
+
 def time_factor(jobs: JobStore) -> TimeFactor:
+    """The correction learned so far; only recalculated when the history file changes."""
+    global _cache
+    path = history._path()
+    try:
+        st = path.stat()
+    except OSError:
+        return TimeFactor()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _cache is None or _cache[0] != key:
+        _cache = (key, _calculate(jobs))
+    return _cache[1]
+
+
+def _calculate(jobs: JobStore) -> TimeFactor:
     ratios = []
     for rec in reversed(history.load()):
         if rec.result != "printed" or not rec.duration or rec.paused:

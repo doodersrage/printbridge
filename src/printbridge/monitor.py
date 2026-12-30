@@ -13,7 +13,7 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from . import history, notify, spools
+from . import estimate, history, notify, spools
 from .config import Settings
 from .jobs import Job, JobStore
 from .printers import PrinterError, PrinterStatus, make_host
@@ -58,6 +58,8 @@ class Monitor:
                 st = PrinterStatus(online=False, state="Offline", message=str(e))
         self.status, self.updated = st, time.time()
         await self._track(st)
+        # Everything that shows the time left, Home Assistant included, uses the corrected figure.
+        st.remaining = estimate.time_left(st, self.current_job, estimate.time_factor(self.jobs))
         for listener in list(self.listeners):
             try:
                 await listener(st, self.current_job)

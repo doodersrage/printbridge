@@ -175,6 +175,21 @@ async def test_send_does_not_repeat_other_errors(client, monkeypatch, fake_host,
     assert len(attempts) == 1
 
 
+async def test_send_waits_until_the_printer_state_is_known(client, monkeypatch, fake_host, sample_gcode):
+    jid, attempts = await flaky(client, monkeypatch, fake_host, sample_gcode, 99)
+    st = set_printer(client, monkeypatch)
+    inner = fake_host.upload
+
+    async def upload(*a):
+        st.online = False
+        await inner(*a)
+
+    fake_host.upload = upload
+    await client.post(f"/api/jobs/{jid}/send", json={"start": True})
+    job = await wait_for(client, jid, "ready")
+    assert len(attempts) == 1 and "offline" in job["error"]
+
+
 async def test_send_retry_stops_if_another_print_started(client, monkeypatch, fake_host, sample_gcode):
     jid, attempts = await flaky(client, monkeypatch, fake_host, sample_gcode, 99)
     st = set_printer(client, monkeypatch)
@@ -229,6 +244,30 @@ def test_time_left(store):
     assert estimate.time_left(st, None, estimate.TimeFactor(factor=1.2, samples=3)) == 700
     assert estimate.finish_at(st, 900) == pytest.approx(time.time() + 900, abs=5)
     assert estimate.finish_at(st.model_copy(update={"state": "Paused"}), 900) is None
+
+
+async def test_home_assistant_gets_the_corrected_time(store, monkeypatch):
+    from printbridge import monitor
+
+    for _ in range(3):
+        record(1200, 1000)
+    job = store.create("m.gcode", None)
+    store.update(job, state="sent", sent_at=time.time(), stats=GcodeStats(print_seconds=1000))
+
+    class Host:
+        async def status(self):
+            return PrinterStatus(online=True, state="Printing", file="m.gcode", progress=50, remaining=500)
+
+    monkeypatch.setattr(monitor, "make_host", lambda cfg: Host())
+    m = monitor.Monitor(lambda: config.Settings(printer=config.PrinterConfig(url="x")), store)
+    seen = []
+
+    async def listener(st, job):
+        seen.append(st.remaining)
+
+    m.listeners.append(listener)
+    await m.poll()
+    assert seen == [600]
 
 
 # ---- queue ----------------------------------------------------------------
