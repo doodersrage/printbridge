@@ -76,8 +76,6 @@ def post_json(url: str, body: dict | None = None):
 
 
 def wait_until(pred, what: str, timeout: float = 120):
-    # Polls the server only. Don't use it while waiting for a browser dialog: the sync
-    # Playwright API only delivers dialog events during its own calls.
     end = time.time() + timeout
     while time.time() < end:
         if result := pred():
@@ -240,15 +238,8 @@ def page(browser, app_url, mock_printer):
     pg = browser.new_page(viewport={"width": 1280, "height": 1000})
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-    pg.answers = []
-    pg.dialog_handler = None
-
-    def on_dialog(d):
-        if pg.dialog_handler:
-            return pg.dialog_handler(d)
-        d.accept(pg.answers.pop(0) if pg.answers else None) if d.type == "prompt" else d.accept()
-
-    pg.on("dialog", on_dialog)
+    # PrintBridge asks in its own dialogs; the browser's pop-ups should never appear.
+    pg.on("dialog", lambda d: (pg.errors.append(f"browser pop-up: {d.message}"), d.dismiss()))
     pg.goto(app_url)
     expect(pg.locator("#printer-state")).to_have_text("Operational", timeout=15000)
     yield pg
@@ -284,8 +275,11 @@ def row(pg, name, state=None):
 
 def test_upload_slice_preview_and_print(page, app_url, models):
     pg = page
+    pg.click("#more-options summary")
     pg.fill("input[name=scale]", "150")
     pg.fill("input[name=copies]", "2")
+    pg.click("#more-options summary")
+    expect(pg.locator("#more-set")).to_have_text(" · scale 150%, 2 copies")
     pg.set_input_files("#file", str(models["cube"]))
     pg.click("#upload-btn")
     job = job_named(app_url, "cube")
@@ -304,6 +298,11 @@ def test_upload_slice_preview_and_print(page, app_url, models):
     wait_until(lambda: "M104 S210" in get_json(MOCK + "/_commands"), "preheat")
 
     row(pg, "cube").locator('[data-act="print"]').click()
+    expect(pg.locator("#print-facts")).to_contain_text("Filament")
+    pg.click("#print-dialog [data-close]")
+    assert next(j for j in jobs(app_url) if j["name"] == "cube")["state"] == "ready"  # cancelled
+    row(pg, "cube").locator('[data-act="print"]').click()
+    pg.click("#print-ok")
     job_named(app_url, "cube", "printing", 30)
     expect(pg.locator('[data-cmd="preheat"]')).to_be_disabled(timeout=12000)  # busy guard
     post_json(MOCK + "/_set", {"state": "Operational", "progress": 100.0})
@@ -349,8 +348,9 @@ def test_imports_combine_calibration_and_spools(page, app_url, models, file_serv
 
     row(pg, "cube-a", "ready").locator(".job-select").check()
     row(pg, "blocks-b").locator(".job-select").check()
-    pg.answers.append("my-plate")
     pg.click("#combine-btn")
+    pg.fill("#ask-input", "my-plate")
+    pg.click("#ask-ok")
     job_named(app_url, "my-plate")
 
     pg.click("#open-calibrate")
@@ -368,15 +368,11 @@ def test_imports_combine_calibration_and_spools(page, app_url, models, file_serv
     pg.fill("#spool-form input[name=remaining_g]", "1")
     pg.click("#spool-form button[type=submit]")
     pg.click("#spools-close")
-    messages = []
-    pg.dialog_handler = lambda d: (messages.append(d.message), d.accept() if len(messages) < 2 else d.dismiss())
     row(pg, "linked-cube", "ready").locator('[data-act="print"]').click()
-    # Wait through Playwright (not time.sleep) so it can deliver the next dialog event.
-    for _ in range(50):
-        if len(messages) >= 2:
-            break
-        pg.wait_for_timeout(200)
-    assert "Nearly empty" in messages[1] and "Print anyway?" in messages[1]
+    expect(pg.locator("#print-warn")).to_contain_text("Nearly empty")
+    expect(pg.locator("#print-ok")).to_have_text("Print anyway")
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#print-dialog")).to_be_hidden()
     assert next(j for j in jobs(app_url) if j["name"] == "linked-cube")["state"] == "ready"
 
 
@@ -409,11 +405,67 @@ def test_planned_pause_and_queue(page, app_url, models):
     expect(pg.locator("#queue-list li")).to_have_count(1, timeout=10000)
     assert next(j for j in jobs(app_url) if j["name"] == "pausable")["state"] == "ready"
     pg.click("#queue-next")
-    # Wait through the page: the nearly empty spool from an earlier test adds a second dialog.
+    pg.click("#print-ok")
     expect(r.locator(".job-state")).to_have_text("printing", timeout=30000)
     expect(pg.locator("#queue")).to_be_hidden(timeout=10000)
     post_json(MOCK + "/_set", {"state": "Operational", "progress": 100.0})
     job_named(app_url, "pausable", "printed", 30)
+
+
+def test_find_jobs_menu_and_messages(page, app_url, models):
+    pg = page
+    for name in ("widget", "widget_1", "widget_2", "other-a", "other-b"):
+        pg.set_input_files("#file", {"name": f"{name}.stl", "mimeType": "model/stl", "buffer": models["cube"].read_bytes()})
+        pg.click("#upload-btn")
+        job_named(app_url, name)
+    # Older versions of a model are tucked under the newest one.
+    row(pg, "widget_2", "ready")
+    expect(row(pg, "widget_1")).to_have_count(0)
+    pg.click('[data-group="widget"]')
+    expect(row(pg, "widget_1")).to_be_visible()
+    expect(row(pg, "widget")).to_be_visible()
+    pg.click('[data-group="widget"]')
+    expect(row(pg, "widget")).to_have_count(0)
+    # Searching looks inside groups, and the filters count jobs.
+    pg.fill("#job-search", "WIDGET")
+    expect(pg.locator("#jobs .job")).to_have_count(3)
+    pg.fill("#job-search", "nothing like this")
+    expect(pg.locator("#jobs-empty")).to_have_text("No jobs match.")
+    pg.fill("#job-search", "")
+    pg.click('[data-filter="printed"]')
+    expect(row(pg, "other-a")).to_have_count(0)
+    pg.click('[data-filter="all"]')
+
+    # The menu stays open while the list is redrawn, and Delete asks first.
+    row(pg, "other-a").locator('[data-act="menu"]').click()
+    with pg.expect_download() as dl:
+        pg.click('#job-menu [data-act="download"]')
+    assert dl.value.suggested_filename == "other-a.gcode"
+    row(pg, "other-a").locator('[data-act="menu"]').click()
+    pg.evaluate("redrawJobs()")
+    pg.click('#job-menu [data-act="delete"]')
+    expect(pg.locator("#ask-cancel")).to_be_focused()
+    pg.click("#ask-cancel")
+    expect(row(pg, "other-a")).to_be_visible()
+    row(pg, "other-a").locator('[data-act="menu"]').click()
+    pg.click('#job-menu [data-act="delete"]')
+    pg.click("#ask-ok")
+    expect(row(pg, "other-a")).to_have_count(0, timeout=10000)
+
+    # An invalid value in the closed section opens it instead of doing nothing.
+    pg.evaluate("document.querySelector('#more-options').open = true")
+    pg.fill("input[name=copies]", "999")
+    pg.click("#more-options summary")
+    pg.set_input_files("#file", str(models["cube"]))
+    pg.click("#upload-btn")
+    expect(pg.locator("input[name=copies]")).to_be_visible()
+
+    # Problems are shown on the page.
+    pg.route("**/api/queue", lambda r: r.fulfill(status=409, json={"detail": "Queue is broken"}))
+    row(pg, "other-b").locator('[data-act="queue"]').click()
+    expect(pg.locator(".toast")).to_contain_text("Queue is broken")
+    pg.click(".toast button")
+    expect(pg.locator(".toast")).to_have_count(0)
 
 
 def test_settings_email_backup_and_mobile(page, app_url, smtp, browser):

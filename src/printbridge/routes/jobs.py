@@ -219,6 +219,26 @@ async def send_job(job_id: str, req: SendRequest) -> Job:
     return state.jobs.update(job, state="sending")
 
 
+@router.get("/api/jobs/{job_id}/print-check")
+async def print_check(job_id: str) -> dict:
+    """What to know before printing a job: problems with the loaded spool, and what it holds."""
+    job = require_job(job_id)
+    spool = spools.loaded()
+    return {
+        "problems": spools.check(job.stats.filament_g if job.stats else None,
+                                 job.options.material if job.options else None),
+        "spool": {"name": spool.name, "remaining_g": spool.remaining_g} if spool else None,
+    }
+
+
+@router.delete("/api/jobs/{job_id}/error", status_code=204)
+async def dismiss_error(job_id: str) -> None:
+    job = require_job(job_id)
+    if job.state not in IDLE_STATES or job.state == "failed":
+        raise HTTPException(409, f"Job is {job.state}")
+    state.jobs.update(job, error=None)
+
+
 class QueueRequest(BaseModel):
     job_ids: list[str] = Field(..., max_length=100)
 

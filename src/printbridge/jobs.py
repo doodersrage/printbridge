@@ -34,6 +34,7 @@ class Job(BaseModel):
     options: SliceOptions | None = None
     stats: GcodeStats | None = None
     error: str | None = None
+    error_at: float | None = None
     sent_at: float | None = None
     started_print: bool = False
     queue_pos: float | None = None  # place in the print queue; None when not queued
@@ -145,6 +146,8 @@ class JobStore:
         tmp.replace(path)
 
     def update(self, job: Job, **changes) -> Job:
+        if "error" in changes:
+            changes["error_at"] = time.time() if changes["error"] else None
         for k, v in changes.items():
             setattr(job, k, v)
         self.save(job)

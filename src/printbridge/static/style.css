@@ -151,10 +151,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .update-link { color: var(--accent); }
 .job:first-child { border-top: 0; padding-top: 0; }
 .job-main { min-width: 0; flex: 1 1 260px; }
-.job-title { display: flex; align-items: center; gap: 0.5rem; }
-.job-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job-error { white-space: pre-wrap; }
-.job-error:empty { display: none; }
+.job-title { display: flex; align-items: baseline; gap: 0.5rem; }
+.job-name { overflow-wrap: anywhere; } /* never cut off: versions differ at the end */
+.job-error { display: flex; align-items: flex-start; gap: 0.5rem; margin-top: 0.3rem; color: var(--bad); }
+.job-error > span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .empty { margin: 0; }
 
 dialog {
@@ -319,3 +319,60 @@ details.sub[open] summary { margin-bottom: 0.5rem; }
 .find-row input { flex: 1 1 200px; min-width: 0; }
 .find-sites { gap: 0.3rem; }
 @media (max-width: 600px) { .viewer-stage { height: 48vh; } } /* leaves room for the layer controls */
+
+/* ---- job list ---- */
+.job-tools { margin-bottom: 0.9rem; }
+.job-tools input { flex: 1 1 180px; }
+.job-tools .tabs button { gap: 0.35rem; }
+.job-tools .tabs span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.job { flex-wrap: nowrap; gap: 0.7rem; }
+.job-select { margin-top: 1.25rem; }
+.job-main { flex: 1; }
+.job-meta { font-variant-numeric: tabular-nums; }
+.job-actions { flex: none; flex-wrap: nowrap; }
+.job.older { margin-left: 1.4rem; }
+.job-group { padding: 0 0 0.7rem 5.9rem; }
+.job-details summary { cursor: pointer; width: fit-content; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.15rem 0.9rem; margin: 0.3rem 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .job { flex-wrap: wrap; row-gap: 0.5rem; }
+  .job-main { flex: 1 1 0; }
+  .job-select { margin-top: 0.9rem; }
+  .job-actions { flex: 1 1 100%; }
+  .job-actions button { flex: 1; justify-content: center; min-height: 2.6rem; }
+  .job-actions [data-act="menu"] { flex: 0 0 3rem; }
+  .job.older { margin-left: 0.7rem; }
+  .job-group { padding-left: 0; }
+}
+
+.menu { position: fixed; inset: auto; margin: 0; padding: 0.3rem; min-width: 13rem; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+.menu:popover-open { display: flex; flex-direction: column; }
+.menu > * { border-color: transparent; padding: 0.6rem 0.7rem; width: 100%; }
+
+.essentials { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.essentials input[type=range] { margin: auto 0; }
+.more { margin-top: 0.9rem; }
+.more summary { cursor: pointer; font-size: 0.88rem; }
+.more[open] summary { margin-bottom: 0.7rem; }
+#upload-btn { margin-top: 0.9rem; }
+
+/* ---- questions and messages ---- */
+#ask p, #print-dialog p { margin: 0.7rem 0; }
+#ask-message { white-space: pre-line; }
+#ask-input { width: 100%; }
+#ask .row, #print-dialog .row { margin-top: 1rem; }
+#print-title { overflow-wrap: anywhere; }
+#print-dialog .job-warn[hidden] { display: none; }
+.print-body { display: flex; align-items: center; gap: 1rem; margin-top: 0.8rem; }
+.print-body img { width: 96px; height: 96px; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.danger-solid { background: var(--bad); border-color: var(--bad); color: var(--surface); font-weight: 600; }
+.toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 10; display: flex; flex-direction: column; gap: 0.5rem; width: min(380px, calc(100vw - 2rem)); }
+.toast { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem; padding: 0.6rem 0.7rem 0.6rem 0.9rem;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-left: 4px solid var(--bad); border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); font-size: 0.9rem; }
+.toast.ok { border-left-color: var(--ok); }
+.toast span { overflow-wrap: anywhere; white-space: pre-line; }

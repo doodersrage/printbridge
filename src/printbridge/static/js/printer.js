@@ -30,7 +30,7 @@ async function refreshPrinter() {
     $("#p-pct").textContent = `${pct.toFixed(1)}%`;
     $("#p-bar").style.width = `${pct}%`;
     let left = s.remaining ? ` · ${fmtDuration(s.remaining)} left` : "";
-    if (s.finish_at) left += ` · done around ${new Date(s.finish_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+    if (s.finish_at) left += ` · done around ${fmtClock(s.finish_at * 1000)}`;
     $("#p-time").textContent = `${fmtDuration(s.elapsed)} elapsed${left}`;
     const paused = /paus/i.test(s.state);
     $('[data-ctl="pause"]').disabled = paused;
@@ -59,11 +59,11 @@ async function refreshPrinter() {
 document.querySelectorAll("[data-ctl]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const action = btn.dataset.ctl;
-    if (action === "cancel" && !confirm("Cancel the current print?")) return;
+    if (action === "cancel" && !await ask({ title: "Cancel the current print?", message: "It can\u2019t be continued afterwards.", ok: "Cancel print", danger: true, cancel: "Keep printing" })) return;
     btn.disabled = true;
     try {
       await api("/api/printer/control", { method: "POST", json: { action } });
-    } catch (e) { alert(`Could not ${action}: ${e.message}`); }
+    } catch (e) { toast(`Could not ${action}: ${e.message}`); }
     refreshPrinter();
   });
 });
@@ -74,7 +74,7 @@ async function sendCommand(body, btn) {
     await api("/api/printer/command", { method: "POST", json: body });
     return true;
   } catch (e) {
-    alert(e.message);
+    toast(e.message);
     return false;
   } finally {
     if (btn) btn.disabled = false;
@@ -101,7 +101,7 @@ $$("#babystep [data-z]").forEach((btn) => {
       const r = await api("/api/printer/command", { method: "POST", json: { command: "babystep", z: Number(btn.dataset.z) } });
       const t = r.babystep_total;
       $("#babystep-total").textContent = `${t > 0 ? "+" : t < 0 ? "−" : "±"}${Math.abs(t).toFixed(2)} mm`;
-    } catch (e) { alert(e.message); }
+    } catch (e) { toast(e.message); }
     btn.disabled = false;
   });
 });
@@ -144,18 +144,18 @@ async function loadSpools() {
     acts.className = "row gap";
     const btn = (label, fn, cls = "ghost small-btn") => {
       const b = Object.assign(document.createElement("button"), { type: "button", className: cls, textContent: label });
-      b.addEventListener("click", async () => { try { await fn(); } catch (e) { alert(e.message); } await loadSpools(); refreshPrinter(); });
+      b.addEventListener("click", async () => { try { await fn(); } catch (e) { toast(e.message); } await loadSpools(); refreshPrinter(); });
       return b;
     };
     const body = (extra) => ({ name: sp.name, material: sp.material, total_g: sp.total_g, remaining_g: sp.remaining_g, loaded: sp.loaded, ...extra });
     if (!sp.loaded) acts.append(btn("Load", () => api(`/api/spools/${sp.id}`, { method: "PUT", json: body({ loaded: true }) })));
     acts.append(btn("Set amount…", async () => {
-      const v = prompt(`Grams of filament left on ${sp.name}:`, Math.round(sp.remaining_g));
-      if (v === null || v.trim() === "") return;
+      const v = await ask({ title: "Filament left", message: `Grams left on ${sp.name}:`, ok: "Save", input: Math.round(sp.remaining_g) });
+      if (!v) return;
       await api(`/api/spools/${sp.id}`, { method: "PUT", json: body({ remaining_g: Number(v) }) });
     }));
     acts.append(btn("Delete", async () => {
-      if (confirm(`Delete spool ${sp.name}?`)) await api(`/api/spools/${sp.id}`, { method: "DELETE" });
+      if (await ask({ title: `Delete spool ${sp.name}?`, ok: "Delete", danger: true })) await api(`/api/spools/${sp.id}`, { method: "DELETE" });
     }, "ghost small-btn danger"));
     li.append(main, acts);
     ul.append(li);
@@ -186,17 +186,55 @@ $("#spool-form").addEventListener("submit", async (e) => {
   } catch (err) { $("#spool-err").textContent = err.message; }
 });
 
-/* starting a print, with the spool check */
+/* starting a print: one dialog with everything worth checking first */
 async function startPrint(job) {
-  if (!confirm(`Send ${job.name} to the printer and start printing now?\nMake sure the bed is clear.`)) return false;
-  try {
-    await api(`/api/jobs/${job.id}/send`, { method: "POST", json: { start: true } });
-  } catch (e) {
-    if (e.code !== "spool") throw e;
-    if (!confirm(`${e.message}\n\nPrint anyway?`)) return false;
-    await api(`/api/jobs/${job.id}/send`, { method: "POST", json: { start: true, ignore_spool: true } });
+  const d = $("#print-dialog");
+  const err = $("#print-err");
+  const btn = $("#print-ok");
+  const check = await api(`/api/jobs/${job.id}/print-check`);
+  let ignoreSpool = false;
+  const warn = (text) => {
+    ignoreSpool = !!text;
+    $("#print-warn").textContent = text ? `⚠ ${text}` : "";
+    $("#print-warn").hidden = !text;
+    btn.textContent = text ? "Print anyway" : "Start printing";
+  };
+  warn(check.problems.join(" "));
+  err.textContent = "";
+  $("#print-name").textContent = job.name;
+  const img = $("#print-thumb");
+  img.hidden = !job.thumbnail;
+  if (job.thumbnail) img.src = thumbUrl(job);
+  const facts = [];
+  const sec = realSeconds(job.stats);
+  if (sec) facts.push(["Time", `${fmtTime(sec)}, done around ${fmtClock(Date.now() + sec * 1000)}`]);
+  if (job.stats?.filament_g) {
+    const left = check.spool ? ` (${Math.round(check.spool.remaining_g)} g left on ${check.spool.name})` : "";
+    facts.push(["Filament", `${job.stats.filament_g.toFixed(1)} g${left}`]);
   }
-  return true;
+  if (job.size) facts.push(["Size", fmtDims(job.size)]);
+  if (job.options?.pause_at?.length) facts.push(["Pauses", `at ${job.options.pause_at.join(", ")} mm`]);
+  fillFacts($("#print-facts"), facts);
+  btn.disabled = false;
+  d.showModal();
+  btn.focus();
+  return new Promise((resolve) => {
+    let started = false;
+    btn.onclick = async () => {
+      btn.disabled = true;
+      err.textContent = "";
+      try {
+        await api(`/api/jobs/${job.id}/send`, { method: "POST", json: { start: true, ignore_spool: ignoreSpool } });
+        started = true;
+        d.close();
+      } catch (e) {
+        if (e.code === "spool") warn(e.message); // the spool changed while the dialog was open
+        else err.textContent = e.message;
+        btn.disabled = false;
+      }
+    };
+    d.addEventListener("close", () => resolve(started), { once: true });
+  });
 }
 
 /* webcam */
@@ -305,7 +343,7 @@ $("#files-select-mine").addEventListener("click", () => {
 });
 $("#files-delete").addEventListener("click", async () => {
   const names = $$("#files-body input[type=checkbox]:checked").map((b) => b.value);
-  if (!names.length || !confirm(`Permanently delete ${names.length} file(s) from the printer's storage?`)) return;
+  if (!names.length || !await ask({ title: `Delete ${names.length} file(s) from the printer?`, message: "They are removed from its storage for good.", ok: "Delete", danger: true })) return;
   try {
     const r = await api("/api/printer/files/delete", { method: "POST", json: { names } });
     await loadFiles();

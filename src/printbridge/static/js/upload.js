@@ -87,7 +87,26 @@ function applyOptions(o) {
   form.elements.arrange.checked = !!o.arrange;
   form.elements.probe_bed.checked = !!o.probe_bed;
   $("#infill-out").textContent = `${o.infill}%`;
+  syncMoreOptions();
 }
+
+/* say what is set under "More options", so nothing hidden there is a surprise */
+function syncMoreOptions() {
+  const o = readOptions();
+  const set = [];
+  if (o.brim) set.push(`brim ${o.brim} mm`);
+  if (o.nozzle_temp != null) set.push(`nozzle ${o.nozzle_temp} °C`);
+  if (o.bed_temp != null) set.push(`bed ${o.bed_temp} °C`);
+  if (o.scale !== 100) set.push(`scale ${o.scale}%`);
+  if (o.rotate) set.push(`rotated ${o.rotate}°`);
+  if (o.copies > 1) set.push(`${o.copies} copies`);
+  if (!o.arrange) set.push("not arranged");
+  if (o.probe_bed) set.push("bed probe");
+  $("#more-set").textContent = set.length ? ` · ${set.join(", ")}` : "";
+}
+$("#more-options").addEventListener("input", syncMoreOptions);
+// A browser can't point at an invalid field inside a closed section, so open it.
+$("#more-options").addEventListener("invalid", () => { $("#more-options").open = true; }, true);
 
 function uploadWithProgress(body) {
   // fetch() cannot report upload progress, so use XHR here.
@@ -159,16 +178,16 @@ $("#preset").addEventListener("change", (e) => {
   $("#preset-delete").disabled = !e.target.value;
 });
 $("#preset-save").addEventListener("click", async () => {
-  const name = prompt("Save the current settings as a preset named:", $("#preset").value || "");
+  const name = await ask({ title: "Save as a preset", message: "Name for the current settings:", ok: "Save", input: $("#preset").value });
   if (!name?.trim()) return;
   try {
     await api(`/api/presets/${encodeURIComponent(name.trim())}`, { method: "PUT", json: readOptions() });
     loadPresets(name.trim());
-  } catch (e) { alert(e.message); }
+  } catch (e) { toast(e.message); }
 });
 $("#preset-delete").addEventListener("click", async () => {
   const name = $("#preset").value;
-  if (!name || !confirm(`Delete preset "${name}"?`)) return;
+  if (!name || !await ask({ title: `Delete preset “${name}”?`, ok: "Delete", danger: true })) return;
   await api(`/api/presets/${encodeURIComponent(name)}`, { method: "DELETE" });
   loadPresets();
 });

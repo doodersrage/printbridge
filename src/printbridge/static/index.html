@@ -119,10 +119,10 @@
           <button type="button" class="ghost" id="import-btn">Import</button>
         </div>
 
-        <div class="grid">
+        <div class="grid essentials">
           <label>Quality<select name="quality" id="quality"></select></label>
           <label>Material<select name="material" id="material"></select></label>
-          <label>Infill <output id="infill-out">15%</output>
+          <label><span>Infill <output id="infill-out">15%</output></span>
             <input type="range" name="infill" id="infill" min="0" max="100" step="5" value="15">
           </label>
           <label>Supports
@@ -132,6 +132,10 @@
               <option value="everywhere">Everywhere</option>
             </select>
           </label>
+        </div>
+        <details class="more" id="more-options">
+          <summary>More options<span class="muted" id="more-set"></span></summary>
+          <div class="grid">
           <label>Brim width (mm)<input type="number" name="brim" min="0" max="20" step="1" value="0"></label>
           <label>Nozzle °C<input type="number" name="nozzle_temp" min="150" max="260" placeholder="material default"></label>
           <label>Bed °C<input type="number" name="bed_temp" min="0" max="100" placeholder="material default"></label>
@@ -143,6 +147,7 @@
           <label class="check"><input type="checkbox" name="arrange" checked> Arrange &amp; center on bed</label>
           <label class="check"><input type="checkbox" name="probe_bed"> Probe a fresh bed mesh (G29) before printing</label>
         </div>
+        </details>
         <button type="submit" class="primary" id="upload-btn">Upload &amp; slice</button>
         <div class="bar upload-bar" id="upload-bar" hidden><div></div></div>
         <p class="error" id="upload-err" role="alert"></p>
@@ -163,6 +168,14 @@
           <button type="button" class="primary" id="queue-next">Bed is clear — print next</button>
         </div>
         <ol id="queue-list"></ol>
+      </div>
+      <div class="row gap job-tools" id="job-tools" hidden>
+        <input type="search" id="job-search" placeholder="Search jobs" aria-label="Search jobs">
+        <div class="tabs" id="job-filters" role="group" aria-label="Show">
+          <button type="button" data-filter="all">All <span></span></button>
+          <button type="button" data-filter="ready">Ready <span></span></button>
+          <button type="button" data-filter="printed">Printed <span></span></button>
+        </div>
       </div>
       <ul id="jobs" class="jobs"></ul>
       <p class="muted empty" id="jobs-empty">No jobs yet. Upload a model to get started.</p>
@@ -442,13 +455,51 @@
     <p class="muted small viewer-help">Drag to rotate · right-drag or two fingers to pan · scroll or pinch to zoom. Placement matches the slice settings; the orange dot is the bed's front-left corner.</p>
   </dialog>
 
+  <div id="job-menu" class="menu" popover>
+    <a class="button ghost" data-act="download" download>Download G-code</a>
+    <button type="button" class="ghost" data-act="reslice" title="Slice again using the settings in New print">Re-slice with New print settings</button>
+    <button type="button" class="ghost" data-act="upload">Upload without printing</button>
+    <button type="button" class="ghost danger" data-act="delete">Delete…</button>
+  </div>
+
+  <dialog id="ask" aria-labelledby="ask-title">
+    <form method="dialog">
+      <h2 id="ask-title"></h2>
+      <p id="ask-message"></p>
+      <input id="ask-input" aria-labelledby="ask-title ask-message" autocomplete="off" maxlength="80">
+      <div class="row gap end">
+        <button type="button" class="ghost" id="ask-cancel" data-close>Cancel</button>
+        <button value="ok" id="ask-ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="print-dialog" aria-labelledby="print-title">
+    <h2 id="print-title">Print <span id="print-name"></span>?</h2>
+    <div class="print-body">
+      <img id="print-thumb" alt="" hidden>
+      <dl class="facts" id="print-facts"></dl>
+    </div>
+    <p class="job-warn small" id="print-warn" hidden></p>
+    <p>Make sure the bed is clear. The printer starts right away.</p>
+    <p class="error" id="print-err" role="alert"></p>
+    <div class="row gap end">
+      <button type="button" class="ghost" data-close>Cancel</button>
+      <button type="button" class="primary" id="print-ok">Start printing</button>
+    </div>
+  </dialog>
+
   <template id="job-tpl">
     <li class="job">
       <input type="checkbox" class="job-select" aria-label="Select for combining">
       <div class="thumb"><img alt="" loading="lazy" hidden></div>
       <div class="job-main">
         <div class="job-title"><strong class="job-name"></strong><span class="pill job-state"></span></div>
-        <div class="muted small job-meta"></div>
+        <div class="small job-meta"></div>
+        <details class="job-details small">
+          <summary class="muted">Details</summary>
+          <dl class="facts job-facts"></dl>
+        </details>
         <div class="job-warn small" hidden>
           <span class="warn-text"></span>
           <button type="button" class="ghost small-btn" data-act="orig-size" hidden></button>
@@ -459,16 +510,16 @@
           <label>Best band <select class="cal-pick"></select></label>
           <button type="button" class="ghost small-btn" data-act="cal-save">Save to profile</button>
         </div>
-        <div class="error small job-error"></div>
+        <div class="small job-error" hidden>
+          <span><span class="error-text"></span> <span class="error-time muted"></span></span>
+          <button type="button" class="ghost small-btn" data-act="dismiss" aria-label="Dismiss this message">✕</button>
+        </div>
       </div>
       <div class="job-actions row gap">
         <button type="button" class="ghost" data-act="view" title="3D model and sliced toolpaths">3D view</button>
-        <a class="button ghost" data-act="download" download>G-code</a>
-        <button type="button" class="ghost" data-act="reslice" title="Slice again using the settings in New print">Re-slice</button>
-        <button type="button" data-act="upload">Upload only</button>
         <button type="button" data-act="queue">Queue</button>
         <button type="button" class="primary" data-act="print">Print</button>
-        <button type="button" class="ghost" data-act="delete" aria-label="Delete job">✕</button>
+        <button type="button" class="ghost" data-act="menu" aria-label="More actions" title="More actions">⋯</button>
       </div>
     </li>
   </template>

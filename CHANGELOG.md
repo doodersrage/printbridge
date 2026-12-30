@@ -12,7 +12,14 @@ releases may include breaking changes.
 - **Better time estimates**: learned from how long your earlier prints took, with an expected finish time for the current print.
 - **Upload retries** when the printer can't be reached.
 - **Update notice** in the header when a newer release is out. It checks GitHub once a day and can be turned off in Settings.
+- **Search and filters** for the job list, and older versions of the same model grouped under the newest.
 - The `latest` image is rebuilt every month to pick up Debian security updates.
+
+### Changed
+- **Simpler job list**: a one-line summary per job with the rest under **Details**, fewer buttons with the others in a **⋯** menu, and a compact layout on phones.
+- Starting a print shows one dialog with the picture, time, filament and any spool warning. The browser's own pop-ups are gone.
+- Less-used slicing settings moved under **More options**, which lists any that are set.
+- Messages about a failed upload are dated and can be dismissed.
 
 ### Fixed
 - A dropped connection during an upload to the Wi-Fi Box could leave a job stuck on "sending".

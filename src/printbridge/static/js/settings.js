@@ -175,7 +175,7 @@ async function loadAutoBackups() {
 $("#restore-file").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
-  if (!file || !confirm("Restore this backup? It replaces your settings, presets and profile edits.")) return;
+  if (!file || !await ask({ title: "Restore this backup?", message: "It replaces your settings, presets and profile edits.", ok: "Restore", danger: true })) return;
   const out = $("#restore-result");
   const body = new FormData();
   body.append("file", file);
