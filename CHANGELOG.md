@@ -4,7 +4,7 @@ All notable changes to PrintBridge are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); while the version is 0.x, minor
 releases may include breaking changes.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-30
 
 ### Added
 - **Pause at a height**: pick a layer in the toolpath view and the print waits there, to insert parts or change filament. Not yet tested on a real printer; try it on a small print first.
@@ -110,6 +110,7 @@ The first versioned release.
 - Docker image for `linux/amd64` and `linux/arm64`, published to `ghcr.io/doodersrage/printbridge`.
 - Before the image is published, CI runs the tests and slices a test model inside the container.
 
+[0.4.0]: https://github.com/doodersrage/printbridge/releases/tag/v0.4.0
 [0.3.0]: https://github.com/doodersrage/printbridge/releases/tag/v0.3.0
 [0.2.0]: https://github.com/doodersrage/printbridge/releases/tag/v0.2.0
 [0.1.0]: https://github.com/doodersrage/printbridge/releases/tag/v0.1.0
