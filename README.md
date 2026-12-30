@@ -163,6 +163,9 @@ gets `PAUSE`.
 > another command under **Settings → Storage & slicer → Pause command**, for
 > example `M600` (filament change), and slice the job again.
 
+If you cancel a print while it is waiting at a pause, switch the printer off
+and on afterwards. Until then its motors no longer switch off when idle.
+
 ## Calibration
 
 **Calibrate** in the header creates test prints for tuning this printer:

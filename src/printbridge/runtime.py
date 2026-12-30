@@ -243,9 +243,12 @@ async def run_send(job: Job, start: bool, force: bool = False) -> None:
     jobs = state.jobs
     jobs.update(job, state="sending", error=None)
     attempts = len(SEND_RETRY_DELAYS) + 1
+    reachable = True
     try:
         for attempt in range(1, attempts + 1):
             try:
+                if not reachable:  # it may be printing something; don't touch it blindly
+                    raise PrinterUnreachable("the printer is offline")
                 await make_host(state.settings.printer).upload(jobs.gcode_path(job), job.gcode_name, start)
                 break
             except PrinterUnreachable as e:
@@ -255,7 +258,9 @@ async def run_send(job: Job, start: bool, force: bool = False) -> None:
                 jobs.update(job, error=f"Printer not reachable, trying again ({attempt + 1} of {attempts})…")
                 await asyncio.sleep(SEND_RETRY_DELAYS[attempt - 1])
                 # Something else may have been started in the meantime.
-                if conflict := send_conflict(job, await state.monitor.current(max_age=2), start, force):
+                st = await state.monitor.current(max_age=2)
+                reachable = st.online
+                if conflict := send_conflict(job, st, start, force):
                     raise PrinterError(conflict) from e
         done = {"queue_pos": None} if start else {}
         jobs.update(job, state="sent", error=None, sent_at=time.time(), started_print=start, finished_at=None, **done)

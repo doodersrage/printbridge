@@ -172,7 +172,7 @@ fieldset p { margin: 0; }
 .login-card .brand { margin-bottom: 0.4rem; }
 .login-card button { justify-content: center; padding: 0.55rem; }
 
-dialog.viewer { width: min(1000px, calc(100vw - 2rem)); padding: 0; overflow: hidden; }
+dialog.viewer { width: min(1000px, calc(100vw - 2rem)); padding: 0; overflow: hidden auto; }
 .viewer-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 0.8rem 1rem; }
 .viewer-title { min-width: 0; display: flex; flex-direction: column; }
 .viewer-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -318,3 +318,4 @@ details.sub[open] summary { margin-bottom: 0.5rem; }
 .find-row { margin: 0 0 0.9rem; flex-wrap: wrap; }
 .find-row input { flex: 1 1 200px; min-width: 0; }
 .find-sites { gap: 0.3rem; }
+@media (max-width: 600px) { .viewer-stage { height: 48vh; } } /* leaves room for the layer controls */

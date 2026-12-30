@@ -27,10 +27,9 @@ async def printer_status() -> dict:
     light = supports_light()
     spool = spools.loaded()
     factor = estimate.time_factor(state.jobs)
-    left = estimate.time_left(st, state.monitor.current_job, factor)
     return {**st.model_dump(), "supports_light": light, "babystep_total": state.monitor.babystep_total,
             "webcam": bool(state.settings.webcam_url), "spool": spool.model_dump() if spool else None,
-            "time_factor": factor.model_dump(), "remaining": left, "finish_at": estimate.finish_at(st, left)}
+            "time_factor": factor.model_dump(), "finish_at": estimate.finish_at(st, st.remaining)}
 
 
 class ControlRequest(BaseModel):
