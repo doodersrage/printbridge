@@ -27,6 +27,10 @@ class PrinterError(RuntimeError):
     pass
 
 
+class PrinterUnreachable(PrinterError):
+    """The request never took effect, so it is safe to try again."""
+
+
 class Temperature(BaseModel):
     actual: float | None = None
     target: float | None = None
@@ -95,6 +99,8 @@ class PrintHost(ABC):
         try:
             async with self.client(timeout) as c:
                 r = await c.request(method, path, **kw)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            raise PrinterUnreachable(f"Could not reach print host: {e}") from e
         except httpx.HTTPError as e:
             raise PrinterError(f"Could not reach print host: {e}") from e
         if r.status_code >= 400:
@@ -330,15 +336,17 @@ class CrealityBox(PrintHost):
             except ftplib.error_perm:  # SIZE is optional in FTP; skip verification
                 size = None
             if size is not None and size != gcode.stat().st_size:
-                raise PrinterError(f"Upload incomplete: box has {size} of {gcode.stat().st_size} bytes")
+                raise PrinterUnreachable(f"Upload incomplete: box has {size} of {gcode.stat().st_size} bytes")
         finally:
             self._close(ftp)
 
     async def upload(self, gcode: Path, filename: str, start: bool) -> None:
         try:
             await asyncio.to_thread(self._ftp_upload, gcode, filename)
-        except (OSError, ftplib.Error) as e:
+        except ftplib.error_perm as e:  # refused, for example because the card is full
             raise PrinterError(f"FTP upload to the Wi-Fi Box failed: {e}") from e
+        except ftplib.all_errors as e:  # nothing has been started yet at this point
+            raise PrinterUnreachable(f"FTP upload to the Wi-Fi Box failed: {e}") from e
         if start:
             await self._set(print=f"{self.PRINT_DIR}/{filename}")
 
@@ -377,7 +385,7 @@ class CrealityBox(PrintHost):
     def _close(ftp: ftplib.FTP) -> None:
         try:
             ftp.quit()
-        except (OSError, ftplib.Error):
+        except ftplib.all_errors:
             ftp.close()
 
     def _ftp_list(self) -> list[RemoteFile]:
@@ -399,7 +407,7 @@ class CrealityBox(PrintHost):
     async def list_files(self) -> list[RemoteFile]:
         try:
             return await asyncio.to_thread(self._ftp_list)
-        except (OSError, ftplib.Error) as e:
+        except ftplib.all_errors as e:
             raise PrinterError(f"Could not list files on the Wi-Fi Box: {e}") from e
 
     async def delete_file(self, name: str) -> None:
@@ -407,7 +415,7 @@ class CrealityBox(PrintHost):
             raise PrinterError("Invalid file name")
         try:
             await asyncio.to_thread(self._ftp_delete, name)
-        except (OSError, ftplib.Error) as e:
+        except ftplib.all_errors as e:
             raise PrinterError(f"Could not delete {name}: {e}") from e
 
 

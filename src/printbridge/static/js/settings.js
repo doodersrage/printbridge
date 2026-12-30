@@ -40,6 +40,8 @@ $("#open-settings").addEventListener("click", async () => {
   sform.slicer_path.value = s.slicer_path;
   sform.slice_timeout.value = s.slice_timeout;
   sform.keep_days.value = s.keep_days || "";
+  sform.pause_gcode.value = s.pause_gcode;
+  sform.check_updates.checked = s.check_updates;
   sform.ntfy_url.value = s.notify.ntfy_url;
   sform.ntfy_token.value = s.notify.ntfy_token;
   sform.webhook_url.value = s.notify.webhook_url;
@@ -85,6 +87,8 @@ async function saveSettings() {
     slicer_path: sform.slicer_path.value.trim(),
     slice_timeout: Number(sform.slice_timeout.value) || 900,
     keep_days: Number(sform.keep_days.value) || 0,
+    pause_gcode: sform.pause_gcode.value.trim(),
+    check_updates: sform.check_updates.checked,
     notify: {
       ntfy_url: sform.ntfy_url.value.trim(),
       ntfy_token: sform.ntfy_token.value.trim(),

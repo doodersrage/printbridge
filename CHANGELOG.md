@@ -6,7 +6,16 @@ releases may include breaking changes.
 
 ## [Unreleased]
 
+### Added
+- **Pause at a height**: pick a layer in the toolpath view and the print waits there, to insert parts or change filament. Not yet tested on a real printer; try it on a small print first.
+- **Print queue**: line jobs up and start the next one with **Bed is clear — print next**. Nothing starts by itself.
+- **Better time estimates**: learned from how long your earlier prints took, with an expected finish time for the current print.
+- **Upload retries** when the printer can't be reached.
+- **Update notice** in the header when a newer release is out. It checks GitHub once a day and can be turned off in Settings.
+- The `latest` image is rebuilt every month to pick up Debian security updates.
+
 ### Fixed
+- A dropped connection during an upload to the Wi-Fi Box could leave a job stuck on "sending".
 - A print that ends while the printer is unreachable or PrintBridge is restarting is now recorded: the job is closed, and history, spool and notifications are updated. Previously the job stayed on "printing" and could only be deleted.
 - Uploading a job is refused while the printer is printing a file of the same name, which the upload would have overwritten.
 - A damaged job record no longer stops PrintBridge from starting, and job records are written in one step so an interrupted save can't damage them.

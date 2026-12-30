@@ -24,6 +24,8 @@ class PrintRecord(BaseModel):
     filament_g: float | None = None
     cost: float | None = None
     spool: str | None = None
+    estimated: float | None = None  # the slicer's estimate, in seconds
+    paused: bool = False  # had planned pauses, so its duration says nothing about speed
 
 
 def _path():

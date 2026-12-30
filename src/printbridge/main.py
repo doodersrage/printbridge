@@ -28,6 +28,7 @@ from .runtime import (
     supports_light,
     watch_loop,
 )
+from .updates import UpdateChecker
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -45,6 +46,8 @@ async def lifespan(_: FastAPI):
     state.tasks = set()
     spawn(state.monitor.run())
     spawn(state.mqtt.run())
+    state.updates = UpdateChecker(lambda: state.settings.check_updates)
+    spawn(state.updates.run())
     spawn(prune_loop())
     spawn(backup_loop())
     state.watcher = None

@@ -9,13 +9,13 @@ from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
 
-from . import backup, calibration, combine, config, importer, presets, profiles
+from . import backup, calibration, combine, config, importer, pause, presets, profiles
 from .auth import AuthConfig
 from .gcode import parse_stats
 from .jobs import Job, JobStore
 from .monitor import ACTIVE, Monitor
 from .mqtt import MqttBridge
-from .printers import PrinterError, make_host
+from .printers import PrinterError, PrinterStatus, PrinterUnreachable, make_host
 from .slicer import (
     SliceOptions,
     SlicerError,
@@ -30,6 +30,7 @@ from .threemf import (
     read_plates,
     remove_stored_scale,
 )
+from .updates import UpdateChecker
 from .watch import Watcher
 
 ACCEPTED = {".3mf", ".stl", ".obj", ".gcode", ".zip"}
@@ -38,6 +39,7 @@ MAX_THUMBNAIL = 1024 * 1024
 PRUNE_INTERVAL = 3600
 WATCH_INTERVAL = 5
 BACKUP_CHECK_INTERVAL = 3600
+SEND_RETRY_DELAYS = (5, 15, 30)  # the Wi-Fi Box drops off the network now and then
 
 log = logging.getLogger("printbridge")
 
@@ -48,6 +50,7 @@ class State:
     jobs: JobStore
     monitor: Monitor
     mqtt: MqttBridge
+    updates: UpdateChecker
     # PrusaSlicer is memory hungry; slice one model at a time.
     slice_lock: asyncio.Lock
     preview_lock: asyncio.Lock
@@ -182,6 +185,17 @@ def _finish_job(job: Job, ext: str, opts: SliceOptions) -> Job:
     return job
 
 
+def add_pauses(job: Job, gcode: Path) -> str | None:
+    """Write the job's planned pauses into its G-code. Returns a note about any that can't happen."""
+    heights = job.options.pause_at if job.options else []
+    kind = state.settings.printer.kind
+    command = state.settings.pause_gcode.strip() or pause.default_command(kind)
+    skipped = pause.insert(gcode, heights, command, klipper=kind == "moonraker")
+    if not skipped:
+        return None
+    return f"No pause at {', '.join(f'{h:g} mm' for h in skipped)}: there is no layer change above that height."
+
+
 async def run_slice(job: Job) -> None:
     jobs = state.jobs
     async with state.slice_lock:
@@ -198,23 +212,53 @@ async def run_slice(job: Job) -> None:
             )
             if job.calibration:
                 calibration.post_process(out, job.calibration)
+            note = add_pauses(job, out)
             try:
                 size = await measure(job)
             except (SlicerError, combine.CombineError, OSError):
                 size = None  # the size is informational; never fail a good slice over it
-            jobs.update(job, state="ready", stats=parse_stats(out), size=size)
+            jobs.update(job, state="ready", stats=parse_stats(out), size=size, error=note)
         except (SlicerError, profiles.ProfileError) as e:
             jobs.update(job, state="failed", error=str(e))
         except Exception as e:  # keep the job record consistent on unexpected errors
             jobs.update(job, state="failed", error=f"Unexpected error: {e}")
 
 
-async def run_send(job: Job, start: bool) -> None:
+def send_conflict(job: Job, st: PrinterStatus, start: bool, force: bool = False) -> str | None:
+    """Why this job must not be sent while the printer is doing what it is doing."""
+    if st.state not in ACTIVE:
+        return None
+    # Uploading replaces a file of the same name, which would pull it out from
+    # under the running print. Case is ignored, as FAT-formatted cards do.
+    if st.file and Path(st.file).name.casefold() == job.gcode_name.casefold():
+        return (f"{Path(st.file).name} is being printed right now, and uploading this job would "
+                "overwrite it. Wait for the print to finish.")
+    if start and not force:
+        return (f"Printer is busy ({st.state.lower()} {st.file or 'a job'}). "
+                "Wait for it to finish, or upload without starting.")
+    return None
+
+
+async def run_send(job: Job, start: bool, force: bool = False) -> None:
     jobs = state.jobs
     jobs.update(job, state="sending", error=None)
+    attempts = len(SEND_RETRY_DELAYS) + 1
     try:
-        await make_host(state.settings.printer).upload(jobs.gcode_path(job), job.gcode_name, start)
-        jobs.update(job, state="sent", sent_at=time.time(), started_print=start, finished_at=None)
+        for attempt in range(1, attempts + 1):
+            try:
+                await make_host(state.settings.printer).upload(jobs.gcode_path(job), job.gcode_name, start)
+                break
+            except PrinterUnreachable as e:
+                if attempt == attempts:
+                    raise
+                log.warning("Sending %s failed (attempt %d of %d): %s", job.name, attempt, attempts, e)
+                jobs.update(job, error=f"Printer not reachable, trying again ({attempt + 1} of {attempts})…")
+                await asyncio.sleep(SEND_RETRY_DELAYS[attempt - 1])
+                # Something else may have been started in the meantime.
+                if conflict := send_conflict(job, await state.monitor.current(max_age=2), start, force):
+                    raise PrinterError(conflict) from e
+        done = {"queue_pos": None} if start else {}
+        jobs.update(job, state="sent", error=None, sent_at=time.time(), started_print=start, finished_at=None, **done)
     except PrinterError as e:
         jobs.update(job, state="ready", error=f"Send failed: {e}")
 

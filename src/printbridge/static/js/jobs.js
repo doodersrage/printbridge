@@ -16,11 +16,12 @@ function jobMeta(job) {
     if (o.scale !== 100) s += ` · ${o.scale}%`;
     if (o.rotate) s += ` · ${o.rotate}°`;
     if (o.copies > 1) s += ` · ×${o.copies}`;
+    if (o.pause_at?.length) s += ` · ⏸ at ${o.pause_at.join(", ")} mm`;
     parts.push(s);
   }
   const st = job.stats;
   if (st) {
-    if (st.print_time) parts.push(`⏱ ${st.print_time}`);
+    if (st.print_time) parts.push(`⏱ ${st.print_time}${realTime(st)}`);
     if (st.filament_g) parts.push(`${st.filament_g.toFixed(1)} g`);
     else if (st.filament_mm) parts.push(`${(st.filament_mm / 1000).toFixed(2)} m`);
     if (st.layers) parts.push(`${st.layers} layers`);
@@ -28,6 +29,12 @@ function jobMeta(job) {
   if (job.state === "printed" && job.finished_at) parts.push(`printed ${new Date(job.finished_at * 1000).toLocaleString()}`);
   else if (job.state === "sent") parts.push(job.started_print ? "print started" : "uploaded to printer");
   return parts.join(" · ");
+}
+
+/* the slicer's estimate, corrected by how long earlier prints really took */
+function realTime(st) {
+  const f = printer.time_factor?.factor ?? 1;
+  return st.print_seconds >= 600 && Math.abs(f - 1) >= 0.03 ? ` (about ${fmtDuration(st.print_seconds * f)} on your printer)` : "";
 }
 
 function printTitle() {
@@ -43,9 +50,64 @@ function updatePrintButtons() {
     b.disabled = blocked || !job || !HAS_GCODE.includes(job.state) || job.state === "printing";
     b.title = printTitle();
   });
+  const next = queuedJobs()[0];
+  const btn = $("#queue-next");
+  btn.disabled = blocked || !next || !SENDABLE.includes(next.state);
+  btn.title = printTitle();
 }
 
 const selected = new Set();
+
+/* ---------- print queue ---------- */
+
+const SENDABLE = ["ready", "sent", "printed", "stopped"];
+const queuedJobs = () => jobsCache.filter((j) => j.queue_pos != null).sort((a, b) => a.queue_pos - b.queue_pos);
+
+async function setQueue(ids) {
+  try { await api("/api/queue", { method: "PUT", json: { job_ids: ids } }); } catch (e) { alert(e.message); }
+  jobsSnapshot = "";
+  refreshJobs();
+}
+
+function renderQueue() {
+  const queue = queuedJobs();
+  const ids = queue.map((j) => j.id);
+  $("#queue").hidden = !queue.length;
+  $("#queue-list").replaceChildren(...queue.map((job, i) => {
+    const li = document.createElement("li");
+    const row = document.createElement("div");
+    const time = job.stats?.print_seconds ? ` · ${fmtDuration(job.stats.print_seconds * (printer.time_factor?.factor ?? 1))}` : "";
+    const state = SENDABLE.includes(job.state) ? "" : ` · ${job.state}`;
+    const btn = (label, name, fn) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "ghost small-btn", textContent: label, title: name });
+      b.setAttribute("aria-label", `${name}: ${job.name}`);
+      b.addEventListener("click", fn);
+      return b;
+    };
+    row.append(Object.assign(document.createElement("span"), { textContent: `${job.name}${time}${state}` }));
+    if (i) row.append(btn("↑", "Move up", () => { ids.splice(i - 1, 2, ids[i], ids[i - 1]); setQueue(ids); }));
+    row.append(btn("✕", "Remove from the queue", () => setQueue(ids.filter((id) => id !== job.id))));
+    li.append(row);
+    return li;
+  }));
+}
+
+$("#queue-next").addEventListener("click", async () => {
+  const job = queuedJobs()[0];
+  if (!job) return;
+  try { await startPrint(job); } catch (e) { alert(e.message); }
+  jobsSnapshot = "";
+  refreshJobs();
+});
+
+/* options for slicing again from the form, keeping planned pauses at the same place in the model */
+function resliceOptions(job) {
+  const o = readOptions();
+  return { ...o, original_size: job.options.original_size, pause_at: scalePauses(job.options.pause_at, o.scale / job.options.scale) };
+}
+function scalePauses(heights, factor) {
+  return (heights ?? []).map((h) => Math.round(h * factor * 1000) / 1000).filter((h) => h > 0 && h <= 250);
+}
 
 function renderJobs(jobs) {
   const snap = JSON.stringify(jobs);
@@ -135,12 +197,17 @@ function renderJobs(jobs) {
     const hasGcode = HAS_GCODE.includes(job.state);
     const dl = $('[data-act="download"]', li);
     if (hasGcode) dl.href = `/api/jobs/${job.id}/gcode`; else dl.remove();
+    const queueBtn = $('[data-act="queue"]', li);
+    queueBtn.textContent = job.queue_pos != null ? "Unqueue" : "Queue";
+    queueBtn.title = job.queue_pos != null ? "Take it out of the print queue" : "Print it later, after the jobs already in the queue";
+    queueBtn.disabled = job.queue_pos == null && !SENDABLE.includes(job.state);
     $('[data-act="upload"]', li).disabled = !hasGcode || job.state === "printing";
     $('[data-act="delete"]', li).disabled = !IDLE.includes(job.state);
     if (!job.options || !IDLE.includes(job.state)) $('[data-act="reslice"]', li).remove();
     if (!job.options && !hasGcode) $('[data-act="view"]', li).remove();
     list.append(li);
   }
+  renderQueue();
   updatePrintButtons();
   syncCombine();
   queueThumbnails(jobs);
@@ -212,7 +279,7 @@ $("#jobs").addEventListener("change", async (ev) => {
   const job = jobsCache.find((j) => j.id === ev.target.closest(".job").dataset.id);
   ev.target.blur();
   try {
-    await api(`/api/jobs/${job.id}/reslice`, { method: "POST", json: { ...job.options, plate: Number(ev.target.value) } });
+    await api(`/api/jobs/${job.id}/reslice`, { method: "POST", json: { ...job.options, plate: Number(ev.target.value), pause_at: [] } });
   } catch (e) { alert(e.message); }
   jobsSnapshot = "";
   refreshJobs();
@@ -229,11 +296,19 @@ $("#jobs").addEventListener("click", async (ev) => {
     return;
   }
   if (act === "orig-size") {
+    const usingOriginal = job.options.original_size;
+    const factor = usingOriginal ? job.source_info.scale : 1 / job.source_info.scale;
     try {
-      await api(`/api/jobs/${id}/reslice`, { method: "POST", json: { ...job.options, original_size: !job.options.original_size } });
+      await api(`/api/jobs/${id}/reslice`, { method: "POST", json: {
+        ...job.options, original_size: !usingOriginal, pause_at: scalePauses(job.options.pause_at, factor) } });
     } catch (e) { alert(e.message); }
     jobsSnapshot = "";
     refreshJobs();
+    return;
+  }
+  if (act === "queue") {
+    const ids = queuedJobs().map((j) => j.id);
+    setQueue(ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]);
     return;
   }
   if (act === "cal-save") {
@@ -247,7 +322,7 @@ $("#jobs").addEventListener("click", async (ev) => {
   }
   try {
     if (act === "reslice") {
-      await api(`/api/jobs/${id}/reslice`, { method: "POST", json: readOptions() });
+      await api(`/api/jobs/${id}/reslice`, { method: "POST", json: resliceOptions(job) });
     } else if (act === "delete") {
       if (!confirm(`Delete ${job.name}?`)) return;
       await api(`/api/jobs/${id}`, { method: "DELETE" });

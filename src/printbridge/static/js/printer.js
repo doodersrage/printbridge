@@ -6,6 +6,7 @@
 
 let printer = { online: false, state: "", supports_light: false };
 let lightOn = false;
+let timeFactorSnapshot;
 let profilesInfo = null;
 const isPrinting = () => printer.online && /print|paus/i.test(printer.state);
 
@@ -28,7 +29,8 @@ async function refreshPrinter() {
     $("#p-file").textContent = s.file.split("/").pop();
     $("#p-pct").textContent = `${pct.toFixed(1)}%`;
     $("#p-bar").style.width = `${pct}%`;
-    const left = s.remaining ? ` · ${fmtDuration(s.remaining)} left` : "";
+    let left = s.remaining ? ` · ${fmtDuration(s.remaining)} left` : "";
+    if (s.finish_at) left += ` · done around ${new Date(s.finish_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
     $("#p-time").textContent = `${fmtDuration(s.elapsed)} elapsed${left}`;
     const paused = /paus/i.test(s.state);
     $('[data-ctl="pause"]').disabled = paused;
@@ -48,6 +50,10 @@ async function refreshPrinter() {
   if (s.light != null) setLight(s.light);
   $("#light-toggle").disabled = !s.online;
   updatePrintButtons();
+  if (JSON.stringify(s.time_factor) !== timeFactorSnapshot) {
+    timeFactorSnapshot = JSON.stringify(s.time_factor);
+    jobsSnapshot = "";
+  }
 }
 
 document.querySelectorAll("[data-ctl]").forEach((btn) => {

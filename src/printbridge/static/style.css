@@ -144,6 +144,11 @@ button:disabled { opacity: 0.5; cursor: default; }
   display: flex; justify-content: space-between; align-items: center; gap: 0.8rem;
   padding: 0.75rem 0; border-top: 1px solid var(--border); flex-wrap: wrap;
 }
+.queue { margin-bottom: 1rem; padding: 0.7rem 0.9rem; border: 1px solid var(--border); border-radius: 9px; }
+.queue ol { margin: 0.5rem 0 0; padding-left: 1.4rem; }
+.queue li > div { display: flex; align-items: center; gap: 0.5rem; padding: 0.15rem 0; }
+.queue li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.update-link { color: var(--accent); }
 .job:first-child { border-top: 0; padding-top: 0; }
 .job-main { min-width: 0; flex: 1 1 260px; }
 .job-title { display: flex; align-items: center; gap: 0.5rem; }

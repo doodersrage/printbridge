@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from .. import history, spools
+from .. import estimate, history, spools
 from ..monitor import ACTIVE
 from ..printers import PrinterError, RemoteFile
 from ..runtime import host, state, supports_light
@@ -26,8 +26,11 @@ async def printer_status() -> dict:
     st = await state.monitor.current()
     light = supports_light()
     spool = spools.loaded()
+    factor = estimate.time_factor(state.jobs)
+    left = estimate.time_left(st, state.monitor.current_job, factor)
     return {**st.model_dump(), "supports_light": light, "babystep_total": state.monitor.babystep_total,
-            "webcam": bool(state.settings.webcam_url), "spool": spool.model_dump() if spool else None}
+            "webcam": bool(state.settings.webcam_url), "spool": spool.model_dump() if spool else None,
+            "time_factor": factor.model_dump(), "remaining": left, "finish_at": estimate.finish_at(st, left)}
 
 
 class ControlRequest(BaseModel):

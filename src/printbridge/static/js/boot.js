@@ -41,6 +41,20 @@ fetch("/healthz").then((r) => r.json()).then((h) => {
   $$("[data-version]").forEach((el) => { el.textContent = ` · v${h.version}`; });
 }).catch(() => {});
 
+async function checkVersion() {
+  try {
+    const v = await api("/api/version");
+    const link = $("#update-link");
+    link.hidden = !v.latest;
+    if (v.latest) {
+      link.href = v.url;
+      link.textContent = `v${v.latest} available`;
+    }
+  } catch { /* the notice is optional */ }
+}
+checkVersion();
+setInterval(checkVersion, 3600 * 1000);
+
 loadProfiles().then(refreshJobs);
 loadPresets();
 refreshPrinter();
