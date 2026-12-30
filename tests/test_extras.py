@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import time
 import zipfile
 from email import message_from_bytes, policy
@@ -523,6 +524,19 @@ async def test_cross_site_writes_are_blocked(client):
 async def test_security_headers(client):
     r = await client.get("/")
     assert r.headers["x-frame-options"] == "DENY" and r.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_pages_never_run_scripts_from_another_version(client):
+    r = await client.get("/")
+    assert r.headers["cache-control"] == "no-cache"
+    assets = re.findall(r'(?:src|href)="([^":]+\.(?:js|css)[^"]*)"', r.text)
+    assert len(assets) >= 9 and all(re.search(r"\?v=[0-9a-f]{10}$", a) for a in assets)
+    for a in assets:
+        f = await client.get("/" + a)
+        assert f.status_code == 200 and f.headers["cache-control"] == "no-cache"
+    again = await client.get("/" + assets[0], headers={"If-None-Match": (await client.get("/" + assets[0])).headers["etag"]})
+    assert again.status_code == 304
+    assert (await client.head("/")).status_code == 200
 
 
 async def test_settings_never_return_secrets(client):

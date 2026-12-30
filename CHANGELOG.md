@@ -4,6 +4,12 @@ All notable changes to PrintBridge are listed here. Versions follow
 [Semantic Versioning](https://semver.org/); while the version is 0.x, minor
 releases may include breaking changes.
 
+## [Unreleased]
+
+### Fixed
+- After an update, a browser could run old scripts with the new page, which left the job list empty until a hard refresh. The jobs themselves were not affected.
+- If the job list can't be shown, the page now says so instead of leaving it blank.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

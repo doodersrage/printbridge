@@ -376,7 +376,16 @@ $("#combine-btn").addEventListener("click", async () => {
 });
 
 async function refreshJobs() {
-  try { renderJobs(await api("/api/jobs")); } catch { /* keep the last list on transient errors */ }
+  let jobs;
+  try { jobs = await api("/api/jobs"); } catch { return; /* keep the last list on transient errors */ }
+  try {
+    renderJobs(jobs);
+  } catch (e) {
+    // Never leave an empty card that looks as if the jobs were lost.
+    console.error(e);
+    $("#jobs-empty").hidden = false;
+    $("#jobs-empty").textContent = `Your jobs are safe, but the list could not be shown (${e.message}). Try reloading the page with Ctrl+Shift+R.`;
+  }
 }
 
 $("#jobs").addEventListener("change", async (ev) => {

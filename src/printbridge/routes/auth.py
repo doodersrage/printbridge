@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
 from .. import __version__
 from ..auth import COOKIE_NAME
+from ..pages import page
 from ..runtime import state
-
-STATIC_DIR = __import__("pathlib").Path(__file__).resolve().parent.parent / "static"
 
 router = APIRouter()
 
@@ -32,7 +31,7 @@ async def healthz() -> dict:
 async def login_page() -> Response:
     if not state.auth.enabled:
         return RedirectResponse("/", status_code=303)
-    return FileResponse(STATIC_DIR / "login.html")
+    return page("login.html")
 
 
 @router.post("/api/auth/login")

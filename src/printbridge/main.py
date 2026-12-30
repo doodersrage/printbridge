@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config
@@ -17,6 +16,7 @@ from .auth import COOKIE_NAME, PUBLIC_PATHS, load_auth
 from .jobs import JobStore
 from .monitor import Monitor
 from .mqtt import MqttBridge
+from .pages import STATIC_DIR, page
 from .routes import auth, jobs, printer, profiles, settings
 from .runtime import (
     backup_loop,
@@ -29,8 +29,6 @@ from .runtime import (
     watch_loop,
 )
 from .updates import UpdateChecker
-
-STATIC_DIR = Path(__file__).parent / "static"
 
 
 @asynccontextmanager
@@ -86,6 +84,9 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "same-origin")
+    if not request.url.path.startswith("/api/"):
+        # Without this, browsers guess how long to keep scripts and run old ones after an update.
+        response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 
@@ -107,5 +108,12 @@ async def require_login(request: Request, call_next):
 
 for module in (auth, settings, profiles, jobs, printer):
     app.include_router(module.router)
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+async def index() -> HTMLResponse:
+    return page("index.html")
+
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
