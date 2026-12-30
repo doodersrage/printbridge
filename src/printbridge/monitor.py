@@ -43,7 +43,7 @@ class Monitor:
         self.babystep_total = 0.0  # mm of live Z adjustment applied to the current print
         self.current_job: Job | None = None
         self._started_at: float | None = None
-        self._prev: PrinterStatus | None = None
+        self._prev: PrinterStatus | None = None  # last status while the printer was reachable
         self._last_error: str | None = None
         self._lock = asyncio.Lock()
 
@@ -110,22 +110,30 @@ class Monitor:
     # ---- state tracking -----------------------------------------------------
 
     async def _track(self, st: PrinterStatus) -> None:
-        prev, self._prev = self._prev, st
         if not st.online:
             return  # an unreachable printer says nothing about the print
+        # Compare with the last *online* status, so a print that ends while the
+        # printer is unreachable is still seen to end once it is back.
+        prev, self._prev = self._prev, st
 
         err = st.message if st.message and "error" in st.message.lower() else None
         if err and err != self._last_error:
             await self._notify("error", err, st.file, self.current_job)
         self._last_error = err
 
-        if prev is None or not prev.online:
+        if prev is None:
+            await self._settle_unfinished(st)
             if st.state in ACTIVE and st.file:
                 self._begin(st)
             return
 
         was_active, is_active = prev.state in ACTIVE, st.state in ACTIVE
-        if is_active and (not was_active or (st.file and st.file != prev.file)):
+        new_file = bool(st.file and st.file != prev.file)
+        if was_active and is_active and new_file and prev.file:
+            # The next print began between two polls. This status describes that
+            # one, so judge the old print only by what was last seen of it.
+            await self._end(prev, prev)
+        if is_active and (not was_active or new_file):
             job = self._begin(st)
             name = job.name if job else Path(st.file or "print").stem
             await self._notify("started", f"{name} started printing", st.file, job)
@@ -138,7 +146,29 @@ class Monitor:
         self.current_job = self._mark(st.file, "printing")
         return self.current_job
 
-    async def _end(self, prev: PrinterStatus, st: PrinterStatus) -> None:
+    async def _settle_unfinished(self, st: PrinterStatus) -> None:
+        """Close prints that ended while PrintBridge was not running.
+
+        Their jobs were saved as "printing", but the printer is no longer
+        printing them. Only the last print can be described by the printer's
+        current status; anything older is just released so it can be used again.
+        """
+        current = self.jobs.find_by_gcode_name(st.file) if st.state in ACTIVE and st.file else None
+        if st.state in ACTIVE and not st.file:
+            return  # printing something the host does not name; it may be this job
+        jobs = self.jobs.list()
+        unfinished = sorted((j for j in jobs if j.state == "printing" and j is not current),
+                            key=lambda j: j.sent_at or 0, reverse=True)
+        last_started = max((j.sent_at or 0 for j in jobs if j.started_print), default=0)
+        for i, job in enumerate(unfinished):
+            if i == 0 and current is None and (job.sent_at or 0) >= last_started:
+                self._started_at = job.sent_at if job.started_print else None
+                seen = PrinterStatus(online=True, state="Printing", file=job.gcode_name, elapsed=st.elapsed)
+                await self._end(seen, st, missed=True)
+            else:
+                self.jobs.update(job, state="stopped", finished_at=time.time())
+
+    async def _end(self, prev: PrinterStatus, st: PrinterStatus, missed: bool = False) -> None:
         # Hosts keep reporting the final progress after a print ends, so a
         # finished print can go straight from <99% to idle between two polls.
         progress = max(prev.progress or 0, st.progress or 0)
@@ -146,7 +176,9 @@ class Monitor:
         job = self._mark(prev.file, "printed" if done else "stopped", finished=True)
         name = job.name if job else Path(prev.file or "print").stem
         now = time.time()
-        duration = prev.elapsed or ((now - self._started_at) if self._started_at else None)
+        duration = prev.elapsed
+        if not duration and self._started_at and not missed:  # the end time of a missed finish is unknown
+            duration = now - self._started_at
         details = self._job_details(job, 1.0 if done else progress / 100)
         details["duration"] = fmt_duration(duration)
         spool = spools.consume(details.get("filament_g") or 0)
@@ -174,7 +206,10 @@ class Monitor:
             took = details["duration"]
             await self._notify("finished", f"{name} finished{f' in {took}' if took else ''}", prev.file, job, details)
         else:
-            await self._notify("stopped", f"{name} stopped at {progress:.0f}%", prev.file, job, details)
+            message = f"{name} stopped at {progress:.0f}%"
+            if missed:
+                message = f"{name} ended while PrintBridge was not running; it may not have finished"
+            await self._notify("stopped", message, prev.file, job, details)
         self.current_job = None
         self._started_at = None
         self.babystep_total = 0.0
@@ -182,7 +217,11 @@ class Monitor:
     def _mark(self, file: str | None, state: str, finished: bool = False) -> Job | None:
         if not file:
             return None
-        job = self.jobs.find_by_gcode_name(Path(file).name)
+        name = Path(file).name
+        job = self.jobs.find_by_gcode_name(name)
+        if finished:
+            # Prefer the job being followed over a newer upload with the same name.
+            job = next((j for j in self.jobs.list() if j.state == "printing" and j.gcode_name == name), job)
         if job and job.state in ("sent", "printing", "printed", "stopped"):
             changes: dict = {"state": state}
             if finished:
