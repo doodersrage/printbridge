@@ -71,6 +71,8 @@ class Settings(BaseModel):
     mqtt: MqttConfig = MqttConfig()
     currency: str = Field("$", max_length=5)
     public_url: str = Field("", description="Address PrintBridge is reached at, used for links in emails")
+    pause_gcode: str = Field("", max_length=200, description="G-code that makes the printer wait; empty picks one for the print host")
+    check_updates: bool = Field(True, description="Ask GitHub once a day whether a newer release exists")
     webcam_url: str = Field("", description="MJPEG stream or JPEG snapshot URL")
 
 

@@ -8,9 +8,9 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import profiles
 
@@ -33,6 +33,13 @@ class SliceOptions(BaseModel):
     copies: int = Field(1, ge=1, le=50)
     plate: int | None = Field(None, ge=1, description="Plate to print from a multi-plate 3MF")
     original_size: bool = Field(False, description="Ignore a scale factor stored in the 3MF")
+    pause_at: list[Annotated[float, Field(gt=0, le=250)]] = Field(
+        [], max_length=10, description="Heights in mm to pause at, once everything up to there is printed")
+
+    @field_validator("pause_at")
+    @classmethod
+    def _tidy_heights(cls, v: list[float]) -> list[float]:
+        return sorted({round(h, 3) for h in v})
 
 
 class SlicerError(RuntimeError):

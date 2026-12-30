@@ -277,6 +277,45 @@ function applyLayer() {
   const start = layerOnly.checked ? v.layerStart[idx] : 0;
   v.object.geometry.setDrawRange(start * 2, (end - start) * 2);
   layerOut.textContent = `${idx + 1} / ${v.layers.length} · Z ${v.layers[idx].z.toFixed(2)} mm`;
+  syncPause(v, idx);
+}
+
+/* ---- planned pauses ---- */
+
+const pauseBtn = $("layer-pause");
+const samePause = (a, b) => Math.abs(a - b) < 0.002;
+
+function syncPause(v, idx) {
+  const IDLE = ["ready", "failed", "sent", "printed", "stopped"];
+  const pauses = job?.options?.pause_at ?? [];
+  $("pause-note").textContent = pauses.length ? `Pauses at ${pauses.join(", ")} mm` : "";
+  pauseBtn.hidden = !job?.options || !IDLE.includes(job.state) || !!job.calibration;
+  const set = pauses.some((h) => samePause(h, v.layers[idx].z));
+  pauseBtn.textContent = set ? "Remove this pause" : "Pause after this layer";
+  pauseBtn.title = "Slices the job again. Try it on a small print first: how a pause behaves depends on the printer's firmware.";
+  pauseBtn.disabled = !set && idx === v.layers.length - 1;
+}
+
+pauseBtn.addEventListener("click", async () => {
+  const z = views.toolpaths.layers[Number(layerRange.value) - 1].z;
+  const pauses = job.options.pause_at ?? [];
+  const next = pauses.some((h) => samePause(h, z)) ? pauses.filter((h) => !samePause(h, z)) : [...pauses, z];
+  pauseBtn.disabled = true;
+  await resliceAndClose({ ...job.options, pause_at: next }, $("pause-note"));
+  pauseBtn.disabled = false;
+});
+
+async function resliceAndClose(options, note) {
+  const res = await fetch(`/api/jobs/${job.id}/reslice`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(options),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    note.textContent = typeof body.detail === "string" ? body.detail : "Could not re-slice";
+    return;
+  }
+  dlg.close();
+  window.dispatchEvent(new Event("printbridge-jobs-changed"));
 }
 layerRange.addEventListener("input", applyLayer);
 layerOnly.addEventListener("change", applyLayer);
@@ -398,17 +437,9 @@ resizeBar.addEventListener("submit", async (e) => {
   e.preventDefault();
   const factor = Number(resizeBar.elements.w.value) / resizeBase.w;
   const scale = Math.round(resizeBase.scale * factor * 100) / 100;
-  const res = await fetch(`/api/jobs/${job.id}/reslice`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...job.options, scale }),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    $("resize-note").textContent = body.detail || "Could not re-slice";
-    return;
-  }
-  dlg.close();
-  window.dispatchEvent(new Event("printbridge-jobs-changed"));
+  // Planned pauses move with the model, so they stay at the same feature.
+  const pause_at = (job.options.pause_at ?? []).map((h) => Math.round(h * factor * 1000) / 1000).filter((h) => h <= 250);
+  await resliceAndClose({ ...job.options, scale, pause_at }, $("resize-note"));
 });
 
 /* ---- thumbnails ---- */

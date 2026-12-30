@@ -66,6 +66,13 @@ To stay on a release line instead of following `main`, set the image in
 version is shown next to the printer name in the header. See
 [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
+PrintBridge asks GitHub once a day whether a newer release exists and shows a
+link in the header if so. Turn this off under **Settings → Storage & slicer**.
+
+`latest` is also rebuilt on the 1st of every month, to pick up Debian security
+updates. GitHub pauses scheduled builds after 60 days without repository
+activity; re-enable them from the repository's Actions tab.
+
 To build the image yourself, clone the repo and replace the `image:` line in
 `docker-compose.yml` with `build: .`.
 
@@ -138,6 +145,24 @@ Each job's **3D view** has two tabs:
 
 three.js is bundled with the app, so the viewer works without internet access.
 
+### Pausing at a height
+
+To drop in nuts or magnets, or to swap filament, open **3D view → Toolpaths**,
+move the slider to the last layer that should be finished, and click **Pause
+after this layer**. The job is sliced again with the pause in it. A job can
+have several, and they are listed in its details.
+
+At the pause the nozzle retracts, lifts 10 mm and moves aside with the bed
+forward. The heaters stay on and the motors stay locked. With the Wi-Fi Box the
+pause is an `M0`, which waits for you to press the knob on the printer.
+OctoPrint turns it into its own pause, so use **Resume** there, and Moonraker
+gets `PAUSE`.
+
+> **Try this on a small print first, and stay with it.** Planned pauses have not
+> been tested on a real Ender-3 V3 SE yet. If `M0` doesn't make it wait, set
+> another command under **Settings → Storage & slicer → Pause command**, for
+> example `M600` (filament change), and slice the job again.
+
 ## Calibration
 
 **Calibrate** in the header creates test prints for tuning this printer:
@@ -178,6 +203,16 @@ less.
   the loaded spool has too little left or is a different material from the
   job. The remaining amount also goes into finish notifications and to Home
   Assistant.
+- **Print queue**: click **Queue** on the jobs you want to print next. When a
+  print is done and the bed is empty, click **Bed is clear — print next**.
+  Nothing in the queue ever starts by itself.
+- **Time estimates**: after three finished prints of 10 minutes or more,
+  PrintBridge compares how long prints really took with the slicer's estimates.
+  Jobs then show the corrected time, and the Printer card shows when the
+  current print should be done.
+- **Upload retries**: if the printer can't be reached, sending a job is tried
+  up to four times over about a minute. It is never repeated once the print
+  may have started.
 - **Print history** (header → History): every finished or stopped print, with
   time, filament and cost, monthly and all-time totals, and one-click reprint.
 - **Filament prices**: set a price per kg for each material under Settings.

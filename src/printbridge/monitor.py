@@ -200,11 +200,16 @@ class Monitor:
             filament_g=details.get("filament_g"),
             cost=details.get("cost_value"),
             spool=spool.name if spool else None,
+            estimated=job.stats.print_seconds if job and job.stats else None,
+            paused=bool(job and job.options and job.options.pause_at),
         ))
 
         if done:
             took = details["duration"]
-            await self._notify("finished", f"{name} finished{f' in {took}' if took else ''}", prev.file, job, details)
+            message = f"{name} finished{f' in {took}' if took else ''}"
+            if queue := self.jobs.queue():
+                message += f". Next in the queue: {queue[0].name}"
+            await self._notify("finished", message, prev.file, job, details)
         else:
             message = f"{name} stopped at {progress:.0f}%"
             if missed:

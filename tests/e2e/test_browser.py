@@ -155,10 +155,12 @@ def models(tmp_path_factory) -> dict[str, Path]:
         z.write(tab, "parts/cube-a.stl")
         z.write(FIXTURES / "two-blocks.3mf", "parts/blocks-b.3mf")
         z.writestr("readme.txt", "hi")
+    pausable = d / "pausable.stl"
+    pausable.write_bytes(tab.read_bytes())
     www = d / "www"
     www.mkdir()
     (www / "linked-cube.stl").write_bytes(tab.read_bytes())
-    return {"cube": tab, "bundle": bundle, "plates": write_bambu_plates(d / "plates.3mf"),
+    return {"cube": tab, "pausable": pausable, "bundle": bundle, "plates": write_bambu_plates(d / "plates.3mf"),
             "a1mini": write_a1mini_3mf(d / "esp32-case-a1mini.3mf"), "www": www}
 
 
@@ -376,6 +378,42 @@ def test_imports_combine_calibration_and_spools(page, app_url, models, file_serv
         pg.wait_for_timeout(200)
     assert "Nearly empty" in messages[1] and "Print anyway?" in messages[1]
     assert next(j for j in jobs(app_url) if j["name"] == "linked-cube")["state"] == "ready"
+
+
+def test_planned_pause_and_queue(page, app_url, models):
+    pg = page
+    pg.set_input_files("#file", str(models["pausable"]))
+    pg.click("#upload-btn")
+    job_named(app_url, "pausable")
+    r = row(pg, "pausable", "ready")
+    r.locator('[data-act="view"]').click()
+    pg.click("#tab-toolpaths")
+    pg.wait_for_function("!document.getElementById('layer-bar').hidden && document.getElementById('viewer-status').hidden",
+                         timeout=30000)
+    pg.evaluate("""() => { const r = document.getElementById('layer-range'); r.value = 50;
+                           r.dispatchEvent(new Event('input', { bubbles: true })); }""")
+    pg.click("#layer-pause")
+    job = wait_until(lambda: next((j for j in jobs(app_url) if j["name"] == "pausable" and j["options"]["pause_at"]
+                                   and j["state"] == "ready"), None), "slice with a pause")
+    assert job["error"] is None
+    gcode = urllib.request.urlopen(f"{app_url}/api/jobs/{job['id']}/gcode").read().decode()
+    assert gcode.count("\nM0\n") == 1
+    # The pause comes straight before the layer after the chosen one.
+    [height] = job["options"]["pause_at"]
+    after = gcode.split(";PRINTBRIDGE_PAUSE_END\n")[1].splitlines()
+    assert after[0] == ";LAYER_CHANGE" and height < float(after[1].removeprefix(";Z:")) < height + 0.3
+    expect(r.locator(".job-meta")).to_contain_text(f"⏸ at {height:g} mm", timeout=10000)
+
+    # Queue it; nothing starts until the button is pressed.
+    r.locator('[data-act="queue"]').click()
+    expect(pg.locator("#queue-list li")).to_have_count(1, timeout=10000)
+    assert next(j for j in jobs(app_url) if j["name"] == "pausable")["state"] == "ready"
+    pg.click("#queue-next")
+    # Wait through the page: the nearly empty spool from an earlier test adds a second dialog.
+    expect(r.locator(".job-state")).to_have_text("printing", timeout=30000)
+    expect(pg.locator("#queue")).to_be_hidden(timeout=10000)
+    post_json(MOCK + "/_set", {"state": "Operational", "progress": 100.0})
+    job_named(app_url, "pausable", "printed", 30)
 
 
 def test_settings_email_backup_and_mobile(page, app_url, smtp, browser):

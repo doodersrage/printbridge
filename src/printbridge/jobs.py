@@ -36,6 +36,7 @@ class Job(BaseModel):
     error: str | None = None
     sent_at: float | None = None
     started_print: bool = False
+    queue_pos: float | None = None  # place in the print queue; None when not queued
     finished_at: float | None = None
     plates: list[Plate] | None = None
     thumbnail: bool = False
@@ -97,12 +98,24 @@ class JobStore:
         matches = [j for j in self._jobs.values() if j.gcode_name == name and j.sent_at]
         return max(matches, key=lambda j: j.sent_at or 0, default=None)
 
+    def queue(self) -> list[Job]:
+        """Jobs waiting to be printed, next one first."""
+        return sorted((j for j in self._jobs.values() if j.queue_pos is not None), key=lambda j: j.queue_pos or 0)
+
+    def set_queue(self, jobs: list[Job]) -> None:
+        for job in self.queue():
+            if job not in jobs:
+                self.update(job, queue_pos=None)
+        for i, job in enumerate(jobs):
+            if job.queue_pos != i:
+                self.update(job, queue_pos=i)
+
     def prune(self, max_age_days: int) -> list[str]:
         """Delete idle jobs older than max_age_days. Returns the deleted job ids."""
         if max_age_days <= 0:
             return []
         cutoff = time.time() - max_age_days * 86400
-        old = [j for j in self._jobs.values() if j.state in IDLE_STATES and (j.finished_at or j.sent_at or j.created) < cutoff]
+        old = [j for j in self._jobs.values() if j.state in IDLE_STATES and j.queue_pos is None and (j.finished_at or j.sent_at or j.created) < cutoff]
         for job in old:
             self.delete(job)
         return [j.id for j in old]

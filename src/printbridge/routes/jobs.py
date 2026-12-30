@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .. import calibration, combine, importer, profiles, spools, toolpaths
 from ..jobs import IDLE_STATES, Job
-from ..monitor import ACTIVE
 from ..runtime import (
     ACCEPTED,
     MAX_THUMBNAIL,
@@ -24,6 +23,7 @@ from ..runtime import (
     require_job,
     run_send,
     run_slice,
+    send_conflict,
     spawn,
     state,
     validate_options,
@@ -205,24 +205,33 @@ async def send_job(job_id: str, req: SendRequest) -> Job:
         raise HTTPException(409, f"Job is {job.state}; only sliced jobs can be sent")
     host()  # validate printer config before going async
     st = await state.monitor.current(max_age=2)
-    # Uploading replaces a file of the same name, which would pull it out from
-    # under the running print. Case is ignored, as FAT-formatted cards do.
-    if st.state in ACTIVE and st.file and Path(st.file).name.casefold() == job.gcode_name.casefold():
-        raise HTTPException(409, f"{Path(st.file).name} is being printed right now, and uploading this job would "
-                                 "overwrite it. Wait for the print to finish.")
+    if req.start and not st.online:
+        raise HTTPException(409, f"Printer is {st.state.lower()}: {st.message or 'not reachable'}")
+    if conflict := send_conflict(job, st, req.start, req.force):
+        raise HTTPException(409, conflict)
     if req.start:
-        if not st.online:
-            raise HTTPException(409, f"Printer is {st.state.lower()}: {st.message or 'not reachable'}")
-        if st.state in ACTIVE and not req.force:
-            raise HTTPException(409, f"Printer is busy ({st.state.lower()} {st.file or 'a job'}). "
-                                     "Wait for it to finish, or upload without starting.")
         if not req.ignore_spool:
             problems = spools.check(job.stats.filament_g if job.stats else None,
                                     job.options.material if job.options else None)
             if problems:
                 raise HTTPException(409, {"code": "spool", "message": " ".join(problems)})
-    spawn(run_send(job, req.start))
+    spawn(run_send(job, req.start, req.force))
     return state.jobs.update(job, state="sending")
+
+
+class QueueRequest(BaseModel):
+    job_ids: list[str] = Field(..., max_length=100)
+
+
+@router.put("/api/queue")
+async def put_queue(req: QueueRequest) -> list[str]:
+    """Set which jobs wait to be printed, in order. Nothing in the queue starts by itself."""
+    jobs = [require_job(i) for i in dict.fromkeys(req.job_ids)]
+    for job in jobs:
+        if job.queue_pos is None and job.state not in ("ready", "sent", "printed", "stopped"):
+            raise HTTPException(409, f"{job.name} is {job.state}; only sliced jobs can be queued")
+    state.jobs.set_queue(jobs)
+    return [j.id for j in state.jobs.queue()]
 
 
 @router.delete("/api/jobs/{job_id}", status_code=204)

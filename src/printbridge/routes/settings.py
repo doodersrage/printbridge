@@ -60,6 +60,11 @@ async def notify_test() -> dict:
     return {"ok": True}
 
 
+@router.get("/api/version")
+async def version() -> dict:
+    return state.updates.info()
+
+
 # ---- filament costs ---------------------------------------------------------
 
 
